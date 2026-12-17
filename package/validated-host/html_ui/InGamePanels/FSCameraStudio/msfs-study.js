@@ -50,7 +50,11 @@ function study(config,engines={}) {
     let parts=value.split(',').map(s=>s.trim()),name='';
     // Named legacy tuple and 2024 hash-map entries are both accepted.
     if(value.includes('#')||/^Name:/i.test(value)) {
-      const fields=Object.fromEntries(value.split('#').map(p=>{const i=p.indexOf(':');return[p.slice(0,i).trim().toLowerCase(),p.slice(i+1).trim()];}));
+      const fields = Object.create(null);
+      for (const field of value.split('#')) {
+        const separator = field.indexOf(':');
+        if (separator >= 0) fields[field.slice(0, separator).trim().toLowerCase()] = field.slice(separator + 1).trim();
+      }
       if(!fields.properties)throw Error('Unsupported contact-point format');
       parts=fields.properties.split(',').map(s=>s.trim());name=fields.name||'';
     } else if(!Number.isFinite(Number(parts[0]))){name=parts.shift();}

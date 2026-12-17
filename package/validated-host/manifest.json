@@ -4,17 +4,16 @@
   "title": "FS Camera Studio",
   "manufacturer": "FS Camera Studio",
   "creator": "Devinci",
-  "package_version": "0.6.0",
+  "package_version": "0.6.1",
   "minimum_game_version": "1.9.24",
   "minimum_compatibility_version": "9.21.0.251",
   "export_type": "Community",
   "builder": "Microsoft Flight Simulator 2024",
-  "package_order_hint": "",
   "release_notes": {
     "neutral": {
       "LastUpdate": "",
       "OlderHistory": ""
     }
   },
-  "total_package_size": "6489035"
+  "total_package_size": "6489874"
 }

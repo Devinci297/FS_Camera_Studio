@@ -45,7 +45,10 @@ private:
     void setup();
     bool ensureClientEvents(std::size_t count);
     bool ensureZoomEvents();
-    void requestTitle();
+    void requestAircraft(const std::string& path);
+    std::string studyPath_;
+    std::uint32_t studyRequest_ = 0x20000000;
+    nlohmann::json dimensions_;
     void setMouseAxesEnabled(bool enabled);
 
     bool airportDefinitionReady_=false;

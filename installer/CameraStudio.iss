@@ -62,7 +62,7 @@ Name: "xplane"; Description: "X-Plane 12 (XP Camera Studio plugin, X-Plane 12.4.
 [InstallDelete]
 ; The previous plugin folder was backed up and verified in PrepareToInstall; a clean folder leaves no stale files.
 ; Profiles live in Output\preferences\XPCameraStudio, outside it.
-Type: filesandordirs; Name: "{code:XPlaneDir}"; Components: xplane
+Type: filesandordirs; Name: "{code:XPlaneDir}"; Components: xplane; Check: WriteXPlanePayload
 
 [Files]
 #include "payload.iss"
@@ -91,6 +91,7 @@ Name: "{userprograms}\{#ControlFolder}\Uninstall"; Filename: "{uninstallexe}"
 var
   CommunityPage, XPlanePage: TInputDirWizardPage;
   PreviousCommunity, PreviousXPlane, BackupDir, BackedUpTarget, BackedUpXPlane: String;
+  KeepExistingXPlane: Boolean;
 
 function GetFileAttributesW(Name: String): LongWord;
   external 'GetFileAttributesW@kernel32.dll stdcall';
@@ -406,6 +407,11 @@ begin
   while DirExists(BackupDir) do begin Suffix := Suffix+1; BackupDir := Base+'-'+IntToStr(Suffix); end;
 end;
 
+function WriteXPlanePayload: Boolean;
+begin
+  Result := XPlaneSelected and not KeepExistingXPlane;
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var Target: String;
 begin
@@ -422,7 +428,11 @@ begin
   if XPlaneSelected then begin
     Result := ValidateXPlane;
     if Result <> '' then exit;
-    if not XPlaneStopped then begin
+#ifdef PreserveExistingXPlane
+    KeepExistingXPlane := MsfsSelected and FileExists(XPlaneDir('')+'\win_x64\XPCameraStudio.xpl');
+    if KeepExistingXPlane then Log('MSFS hotfix: keeping the existing XP Camera Studio plugin.');
+#endif
+    if WriteXPlanePayload and not XPlaneStopped then begin
       Result := 'Close X-Plane before installing. Setup could not confirm that X-Plane is stopped.'; exit;
     end;
   end;
@@ -436,7 +446,7 @@ begin
     except Result := 'The previous package could not be backed up. Nothing has been replaced. '+GetExceptionMessage; exit; end;
   end;
   Target := XPlaneDir('');
-  if XPlaneSelected and DirExists(Target) and (BackedUpXPlane <> Target) then begin
+  if WriteXPlanePayload and DirExists(Target) and (BackedUpXPlane <> Target) then begin
     try
       NewBackupDir;
       CopyBackup(Target, BackupDir+'\XPCameraStudio');
@@ -469,7 +479,7 @@ var InstallRecord: TArrayOfString; Sims: String;
 begin
   if CurStep = ssInstall then begin
     if MsfsSelected and not SimulatorStopped then RaiseException('MSFS started during setup. Close it and run setup again.');
-    if XPlaneSelected and not XPlaneStopped then RaiseException('X-Plane started during setup. Close it and run setup again.');
+    if WriteXPlanePayload and not XPlaneStopped then RaiseException('X-Plane started during setup. Close it and run setup again.');
     if not PlainTree(WizardDirValue) then RaiseException('The destination changed into a linked directory.');
     if XPlaneSelected and not PlainTree(XPlaneDir('')) then RaiseException('The X-Plane plugin folder changed into a linked directory.');
   end;

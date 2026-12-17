@@ -12,13 +12,13 @@
     },
     {
       "path": "html_ui/InGamePanels/FSCameraStudio/aircraft-footprints.js",
-      "size": 201,
-      "date": 134385666860000000
+      "size": 244,
+      "date": 134413807184953410
     },
     {
       "path": "html_ui/InGamePanels/FSCameraStudio/aircraft-study.js",
-      "size": 8036,
-      "date": 134385666860000000
+      "size": 8131,
+      "date": 134413807184938431
     },
     {
       "path": "html_ui/InGamePanels/FSCameraStudio/app.css",
@@ -27,8 +27,8 @@
     },
     {
       "path": "html_ui/InGamePanels/FSCameraStudio/app.js",
-      "size": 449279,
-      "date": 134385666860000000
+      "size": 449327,
+      "date": 134413807184517320
     },
     {
       "path": "html_ui/InGamePanels/FSCameraStudio/audio/cameras-saved.wav",
@@ -37,8 +37,8 @@
     },
     {
       "path": "html_ui/InGamePanels/FSCameraStudio/bridge.js",
-      "size": 127457,
-      "date": 134385666860000000
+      "size": 127819,
+      "date": 134413807185829762
     },
     {
       "path": "html_ui/InGamePanels/FSCameraStudio/icons.js",
@@ -57,8 +57,8 @@
     },
     {
       "path": "html_ui/InGamePanels/FSCameraStudio/main.html",
-      "size": 34718,
-      "date": 134385666860000000
+      "size": 34727,
+      "date": 134413807189165214
     },
     {
       "path": "html_ui/InGamePanels/FSCameraStudio/math.js",
@@ -67,8 +67,8 @@
     },
     {
       "path": "html_ui/InGamePanels/FSCameraStudio/mini.html",
-      "size": 34780,
-      "date": 134385666860000000
+      "size": 34789,
+      "date": 134413807189666035
     },
     {
       "path": "html_ui/InGamePanels/FSCameraStudio/msfs-panel.js",
@@ -77,8 +77,8 @@
     },
     {
       "path": "html_ui/InGamePanels/FSCameraStudio/msfs-study.js",
-      "size": 7786,
-      "date": 134385666860000000
+      "size": 7895,
+      "date": 134413807184948428
     },
     {
       "path": "html_ui/InGamePanels/FSCameraStudio/panel-host.css",
@@ -108,12 +108,12 @@
     {
       "path": "html_ui/InGamePanels/FSCameraStudio/version.js",
       "size": 38,
-      "date": 134385666860000000
+      "date": 134413813180652521
     },
     {
       "path": "html_ui/InGamePanels/FSCameraStudio/walkaround.js",
-      "size": 8033,
-      "date": 134385666860000000
+      "size": 8197,
+      "date": 134413807184883390
     },
     {
       "path": "html_ui/Textures/Menu/toolbar/ICON_TOOLBAR_FSCS_CAMERA_MINI.svg",

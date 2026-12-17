@@ -146,9 +146,42 @@ std::optional<core::Vec3> WasmCamera::worldCameraPosition() {
     return position.finite() ? std::optional<core::Vec3>(position) : std::nullopt;
 }
 
-bool WasmCamera::requestCameraData(Referential ref) {
+std::optional<core::Vec3> WasmCamera::nativePilotOrigin() {
+    if (!subscribed_ || submitted_) return std::nullopt;
+    FsAcquiredState state{};
+    bool game = false;
+    if (!fsCameraGetStatus(&state, &game) || game || state != FS_ACQUIRED_STATE_NOT_ACQUIRED) return std::nullopt;
+    const auto id = fsVarsGetAVarId("CAMERA STATE");
+    const auto unit = fsVarsGetUnitId("Enum");
+    double camera = NAN;
+    if (id < 0 || unit < 0 || fsVarsAVarGet(id, unit, {}, &camera) != FS_VAR_ERROR_NONE || camera != 2)
+        return std::nullopt;
+    // Reject close, landing, first-officer, instrument and quick views even
+    // when they happen to face straight ahead. Some packages omit the index.
+    const auto view = fsVarsGetAVarId("CAMERA VIEW TYPE AND INDEX");
+    if (view >= 0) {
+        for (unsigned index : {0u, 1u}) {
+            FsVarParamVariant key{};
+            key.type = FsVarParamTypeInteger;
+            key.intValue = index;
+            double value = NAN;
+            if (fsVarsAVarGet(view, unit, {1, &key}, &value) == FS_VAR_ERROR_NONE &&
+                value != 0 && value != (index == 0 ? 1 : 2)) return std::nullopt;
+        }
+    }
     FsCameraData out{};
-    if (!fsCameraGet(toFs(ref), &out)) return false;
+    if (!fsCameraGet(FS_POSITION_REFERENTIAL_EYEPOINT, &out) ||
+        out.positionReferential != FS_POSITION_REFERENTIAL_EYEPOINT ||
+        !(std::abs(std::remainder(out.pbh.h, 360.0)) < 5 && std::abs(out.pbh.p) < 25 && std::abs(out.pbh.b) < 4))
+        return std::nullopt;
+    const core::Vec3 xyz{out.position.x, out.position.y, out.position.z};
+    if (!xyz.finite() || std::abs(xyz.x)>3 || std::abs(xyz.y)>15 || std::abs(xyz.z)>60) return std::nullopt;
+    return xyz;
+}
+
+std::optional<SdkPose> WasmCamera::readPreset(Referential ref) {
+    FsCameraData out{};
+    if (!fsCameraGet(toFs(ref), &out) || out.positionReferential != toFs(ref)) return std::nullopt;
     SdkPose p;
     p.x = out.position.x;
     p.y = out.position.y;
@@ -158,19 +191,31 @@ bool WasmCamera::requestCameraData(Referential ref) {
     p.headingDeg = out.pbh.h;
     p.fovRad = out.fov;
     p.referential = fromFs(out.positionReferential);
-    stage(backend_event::CameraData{p});  // delivered on the next dispatch, like an asynchronous reply
+    return p;
+}
+
+bool WasmCamera::requestCameraData(Referential ref) {
+    auto p=readPreset(ref);
+    if (!p) return false;
+    stage(backend_event::CameraData{*p});
     return true;
 }
 
-bool WasmCamera::enumerateDefinitions() {
+std::vector<std::string> WasmCamera::nativePresets() {
     char* list = nullptr;
     int count = 0;
-    if (!fsCameraEnumerateCameraDefinitions(&list, &count)) return false;
-    backend_event::DefinitionList defs;
+    if (!fsCameraEnumerateCameraDefinitions(&list, &count)) return {};
+    std::vector<std::string> names;
     // The SDK allocates `count` consecutive 256-character strings; the caller frees the block.
-    for (int i = 0; list && i < count && i < 512; ++i) defs.names.emplace_back(list + i * 256, strnlen(list + i * 256, 256));
+    for (int i = 0; list && i < count && i < 512; ++i) names.emplace_back(list + i * 256, strnlen(list + i * 256, 256));
     std::free(list);
-    stage(std::move(defs));
+    return names;
+}
+
+bool WasmCamera::enumerateDefinitions() {
+    auto names=nativePresets();
+    if (names.empty()) return false;
+    stage(backend_event::DefinitionList{std::move(names)});
     return true;
 }
 

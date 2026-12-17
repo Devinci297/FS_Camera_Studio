@@ -17,6 +17,7 @@
 #include "fscs/protocol/protocol.hpp"
 
 #include <functional>
+#include <map>
 #include <optional>
 #include <set>
 #include <string>
@@ -27,6 +28,18 @@ using protocol::json;
 
 enum class Ownership { Observing, Acquiring, Active, SimulatorSuspended, OtherClient, UserDisabled, Releasing, Faulted };
 const char* toString(Ownership o);
+
+// A reversible runtime adjustment, independent of the editable camera pose.
+struct ViewFit {
+    core::Vec3 shift;
+    core::Quat rotation;
+    core::CameraPose apply(core::CameraPose p, bool inverse=false) const {
+        p.positionFRD += shift*(inverse ? -1. : 1.);
+        p.orientation=((inverse ? rotation.conjugate() : rotation)*p.orientation).normalized();
+        return p;
+    }
+};
+using ViewFits=std::map<std::string,ViewFit>;
 
 struct Aircraft {
     std::string aircraftPath;
@@ -79,6 +92,18 @@ public:
     // The working profile (drafts included) the coordinator recalls from. Each call is an immutable revision;
     // nullopt when no profile is open. A change to the active camera previews live while control is authorised.
     void setProfile(std::optional<profiles::ProfileSnapshot> snapshot, double now);
+    void setViewFits(ViewFits fits) { viewFits_=std::move(fits); }
+    bool canSweep(double now) const {
+        return inspectionParked(now) && now-inspectionTelemetryAt_<.65 && !motionPaused_ && !gameControlled_ &&
+            !spot_ && !walkaround_ && !qualificationSession_ && !cleanupPending_ && read_==ReadPurpose::None;
+    }
+    bool startSweep(double now);
+    bool sweeping() const { return sweeping_; }
+    void stopSweep(double now);
+    void setPilotOffset(std::optional<core::Vec3> xyz) {
+        pilotOffset_ = xyz;
+        emitCapabilities();
+    }
     void setSettings(const profiles::HostSettings& s, double now);
     const profiles::ProfileSnapshot* profile() const { return profile_ ? &*profile_ : nullptr; }
     const std::string& stateReason() const { return stateReason_; }
@@ -284,6 +309,10 @@ private:
     Aircraft aircraft_;
     std::string pendingTitle_;
     std::optional<profiles::ProfileSnapshot> profile_;
+    std::optional<core::Vec3> pilotOffset_;
+    bool sweeping_ = false;
+    ViewFits viewFits_;
+    core::CameraPose editablePose(const profiles::CameraEntry* cam,core::CameraPose shown) const;
     profiles::HostSettings settings_;
     Qualification qual_;
 

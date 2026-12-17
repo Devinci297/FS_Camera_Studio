@@ -86,23 +86,32 @@
 
   /* ------------- Transports ------------- */
   /** The only place that knows about the MSFS CommBus. */
+  const msfsPanel = !!root.location && root.location.protocol === 'coui:';
   class CommBusTransport {
     constructor() { this.listener = null; this.handlers = []; this.isOpen = false; this.closing = false; }
-    static available() { return typeof root.RegisterCommBusListener === 'function'; }
+    static available() { return msfsPanel || typeof root.RegisterCommBusListener === 'function'; }
     start(onOpen) {
       // A view being detached must not call the native CommBus (see app.js blur/pagehide note).
       const close = () => { this.closing = true; this.isOpen = false; };
       if (typeof root.addEventListener === 'function') ['pagehide', 'beforeunload', 'unload'].forEach(name => root.addEventListener(name, close, true));
-      try {
-        this.listener = root.RegisterCommBusListener(() => {
-          if (this.closing) return;
-          this.isOpen = true;
-          if (onOpen) onOpen();
-        });
-        this.listener.on('FSCS_HOST_TO_UI', data => { const frame = typeof data === 'string' ? data : clone(data); setTimeout(() => this.handlers.forEach(cb => cb(frame)), 0); });
-      } catch (error) {
-        console.error('CommBus listener could not be created', error);
-      }
+      const connect = () => {
+        if (this.closing) return;
+        if (typeof root.RegisterCommBusListener !== 'function') {
+          setTimeout(connect, HELLO_RETRY_MS);
+          return;
+        }
+        try {
+          this.listener = root.RegisterCommBusListener(() => {
+            if (this.closing) return;
+            this.isOpen = true;
+            if (onOpen) onOpen();
+          });
+          this.listener.on('FSCS_HOST_TO_UI', data => { const frame = typeof data === 'string' ? data : clone(data); setTimeout(() => this.handlers.forEach(cb => cb(frame)), 0); });
+        } catch (error) {
+          console.error('CommBus listener could not be created', error);
+        }
+      };
+      connect();
     }
     send(frame) {
       if (!this.listener || !this.isOpen || this.closing) return false;
@@ -116,7 +125,7 @@
    *  this script runs, so it is looked up on every send; Hello simply retries until it does. */
   class XPlaneTransport {
     constructor() { this.handlers = []; this.closing = false; }
-    static available() { return /[?&]host=xplane\b/.test((root.location && root.location.search) || ''); }
+    static available() { return !msfsPanel && /[?&]host=xplane\b/.test((root.location && root.location.search) || ''); }
     start(onOpen) {
       const close = () => { this.closing = true; };
       if (typeof root.addEventListener === 'function') ['pagehide', 'beforeunload', 'unload'].forEach(name => root.addEventListener(name, close, true));

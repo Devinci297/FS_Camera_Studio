@@ -8,6 +8,8 @@
 #include "gamepad.hpp"
 #include "coordinator.hpp"
 #include "input_router.hpp"
+#include "pilot_calibration.hpp"
+#include "view_calibration.hpp"
 #include "fscs/profiles/airport.hpp"
 #include "fscs/profiles/repository.hpp"
 #include "fscs/protocol/protocol.hpp"
@@ -113,6 +115,7 @@ private:
     void loadFromRepository(std::vector<std::string> notes, double now);
     void openProfile(const std::string& profileId, double now);
     void publishWorking(double now, bool bindingsChanged);
+    void updatePilotCalibration(double now);
     void recomputeDirty();
     bool aircraftDirty() const;
     bool applyOps(const json& ops, json& applied, std::string& error);
@@ -209,6 +212,7 @@ private:
     double lastAutoDiscovery_=-1000;
     profiles::airport::Geo autoDiscoveryAt_{NAN,NAN,NAN};
     IModuleServices& services_;
+    ICameraBackend& camera_;
     profiles::IStorageDriver& storage_;
     profiles::Repository repo_;
     Coordinator coord_;
@@ -234,6 +238,11 @@ private:
     bool resolveAircraft_ = false;
     std::set<std::string> defaultProfileAttempts_;
     json lastAircraft_ = json::object();
+    PilotCalibration pilot_;
+    ViewCalibration viewCalibration_;
+    std::optional<core::Vec3> factoryPilot_;
+    std::uint64_t pilotEpoch_ = 0;
+    bool pilotChanged_ = true;
     std::string captureRequester_;
     std::string testDefinition_;
     double testUntil_ = 0;

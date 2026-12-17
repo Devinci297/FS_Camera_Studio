@@ -32,7 +32,7 @@ def inventory(folder):
             for p in sorted(folder.rglob('*')) if p.is_file()}
 
 
-def xplane_plugin(args):
+def xplane_plugin(args, xplane_version, pin):
     """The X-Plane plugin folder: win_x64/XPCameraStudio.xpl and the shared ui/, at the release version."""
     plugin = (ROOT / args.xplane).resolve()
     files = inventory(plugin) if plugin.is_dir() else {}
@@ -43,8 +43,10 @@ def xplane_plugin(args):
             raise ValueError('Unsafe plugin filename: ' + name)
         if not name.startswith(('win_x64/', 'ui/')) or name.startswith('ui/tests/'):
             raise ValueError('Unexpected X-Plane plugin file: ' + name)
-    if f"'{args.version}'" not in (plugin / 'ui/version.js').read_text(encoding='utf-8-sig'):
-        raise ValueError('X-Plane plugin and installer versions must match (rebuild the plugin after updating ui/version.js).')
+    if f"'{xplane_version}'" not in (plugin / 'ui/version.js').read_text(encoding='utf-8-sig'):
+        raise ValueError('Unexpected X-Plane plugin version: expected ' + xplane_version)
+    if pin and files != pin['xplaneFiles']:
+        raise ValueError('X-Plane payload differs from the pinned build for this MSFS hotfix.')
     return plugin, files
 
 
@@ -73,7 +75,12 @@ def build(args):
             raise ValueError('Unsafe package filename: ' + name)
         if name not in {'layout.json', 'manifest.json'} and not name.startswith(('html_ui/', 'InGamePanels/', 'modules/')):
             raise ValueError('Unexpected distributable file: ' + name)
-    plugin, plugin_files = xplane_plugin(args)
+    pin_path = ROOT / 'package/releases' / (args.version + '.json')
+    pin = json.loads(pin_path.read_bytes()) if pin_path.is_file() else None
+    xplane_version = pin['xplaneVersion'] if pin else args.version
+    plugin, plugin_files = xplane_plugin(args, xplane_version, pin)
+    if pin and actual.get('modules/FSCameraStudio.wasm') != pin['wasmSha256']:
+        raise ValueError('Unexpected camera module for this panel-only release.')
     manifest = json.loads((package / 'manifest.json').read_text(encoding='utf-8-sig'))
     if manifest['package_version'] != args.version.split('-')[0]:
         raise ValueError('Installer and package versions must match.')
@@ -121,7 +128,8 @@ def build(args):
                 sourceReceipt=Path(args.receipt).name, sourceTrial=Path(args.receipt).parent.name,
                 packageFiles=actual, packageFileCount=len(actual),
                 simulators=['MSFS 2024', 'X-Plane 12'], xplanePluginFiles=plugin_files,
-                xplanePluginFileCount=len(plugin_files),
+                xplanePluginFileCount=len(plugin_files), xplaneVersion=xplane_version,
+                preserveXPlaneOnCombinedUpgrade=bool(pin),
                 liveSimulatorVerified=bool(receipt.get('liveVerified', False)),
                 installerSigned=False, testHarness=args.test_harness, updaterSha256=updater_sha, updaterProtocol='fscamerastudio-test' if args.test_harness else 'fscamerastudio')
     (stage / 'BUILD-INFO.json').write_text(json.dumps(info, indent=2)+'\n', encoding='utf-8')
@@ -129,6 +137,7 @@ def build(args):
     (stage / 'release.iss').write_text(
         f'#define ReleaseVersion "{args.version}"\n#define NumericVersion "{numeric}"\n'
         f'#define ReleaseOutput "{output}"\n#define StageRoot "{stage}"\n' +
+        ('#define PreserveExistingXPlane\n' if pin else '') +
         (HARNESS_DEFINES if args.test_harness else ''), encoding='utf-8-sig')
     entries, verifies, xverifies = [], [], []
     for name, sha in actual.items():
@@ -141,12 +150,12 @@ def build(args):
         relative = name.replace('/', '\\')
         directory = str(PurePosixPath(name).parent).replace('/', '\\')
         dest = '{code:XPlaneDir}' if directory == '.' else '{code:XPlaneDir}\\' + directory
-        entries.append(f'Source: "{{#StageRoot}}\\xplane\\{relative}"; DestDir: "{dest}"; Components: xplane; Flags: ignoreversion')
+        entries.append(f'Source: "{{#StageRoot}}\\xplane\\{relative}"; DestDir: "{dest}"; Components: xplane; Check: WriteXPlanePayload; Flags: ignoreversion')
         xverifies.append(f"    if GetSHA256OfFile(XPlaneDir('')+'\\{relative}') <> '{sha}' then RaiseException('Installed plugin verification failed: {relative}');")
     (stage / 'payload.iss').write_text('\n'.join(entries)+'\n', encoding='utf-8-sig')
     (stage / 'verify.iss').write_text(
         'procedure VerifyPayload;\nbegin\n  if MsfsSelected then begin\n' + '\n'.join(verifies) +
-        '\n  end;\n  if XPlaneSelected then begin\n' + '\n'.join(xverifies) + '\n  end;\n' +
+        '\n  end;\n  if WriteXPlanePayload then begin\n' + '\n'.join(xverifies) + '\n  end;\n' +
         f"  if GetSHA256OfFile(ExpandConstant('{{localappdata}}\\{{#ControlFolder}}\\Updater\\{{#ReleaseVersion}}\\FSCSUpdater.exe')) <> '{updater_sha}' then RaiseException('Updater verification failed.');\n" +
         'end;\n', encoding='utf-8-sig')
     compiler = (ROOT / args.compiler).resolve()
@@ -173,10 +182,13 @@ def build(args):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--version', default='0.6.0')
-    parser.add_argument('--package', default='build/release/0.6.0/fs-camera-studio')
-    parser.add_argument('--receipt', default='build/release/0.6.0/staged.json')
+    parser.add_argument('--version', default=(ROOT / 'VERSION').read_text().strip())
+    parser.add_argument('--package')
+    parser.add_argument('--receipt')
     parser.add_argument('--xplane', default='build-xp/XPCameraStudio', help='The built X-Plane plugin folder (win_x64 and ui).')
     parser.add_argument('--compiler', default='build/installer-tools/inno/ISCC.exe')
     parser.add_argument('--test-harness', action='store_true', help='Internal lifecycle test build, always under build/, never dist/. Uses a named test process guard.')
-    build(parser.parse_args())
+    args = parser.parse_args()
+    args.package = args.package or f'build/release/{args.version}/fs-camera-studio'
+    args.receipt = args.receipt or f'build/release/{args.version}/staged.json'
+    build(args)

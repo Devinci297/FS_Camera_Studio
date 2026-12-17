@@ -1,4 +1,9 @@
 #include "xp_storage.hpp"
+#if __has_include("fscs_airliners.hpp")
+#include "fscs_airliners.hpp"
+#else
+static std::optional<std::string> factoryAsset(const std::string&) { return std::nullopt; }
+#endif
 
 #include <algorithm>
 #include <cctype>
@@ -272,10 +277,11 @@ void XPStorage::writeFile(const std::string& path, std::string bytes, std::funct
 }
 
 void XPStorage::readFile(const std::string& path, std::function<void(std::optional<std::string>)> done) {
+    if (path=="\\work\\fscs-factory-v1.json") return done(factoryAsset(path));
     const auto target = resolve(path);
     std::error_code ec;
     if (!target || !fs::is_regular_file(*target, ec)) {
-        done(std::nullopt);  // a missing slot is normal on first run
+        done(factoryAsset(path));
         return;
     }
     const auto size = fs::file_size(*target, ec);

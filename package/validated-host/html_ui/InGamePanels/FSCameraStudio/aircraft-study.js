@@ -11,11 +11,15 @@
     return p;
   }
   function fromAcf(p){
-    const n=(k,fallback)=>{const v=p[k]??fallback;if(!Number.isFinite(v))throw Error('Missing ACF geometry: '+k);return v;};
+    const n=(k,fallback)=>{const v=p[k] == null ? fallback : p[k];if(!Number.isFinite(v))throw Error('Missing ACF geometry: '+k);return v;};
     const cg=[n('acf/_cgX',0),n('acf/_cgY'),n('acf/_cgZ')];
     const frd=v=>[(cg[2]-v[2])*FT,(v[0]-cg[0])*FT,(cg[1]-v[1])*FT];
     const polygons=[],bodies=[],wings=[],landmarks=[],obstacles=[];
-    const groups=[...new Set(Object.keys(p).map(k=>k.match(/^(_(?:body|wing)\/\d+)\//)?.[1]).filter(Boolean))];
+    const groups = new Set();
+    for (const key of Object.keys(p)) {
+      const match = key.match(/^(_(?:body|wing)\/\d+)\//);
+      if (match) groups.add(match[1]);
+    }
     const rotate=(v,base)=>{
       // Rotate in FRD, then return to Plane Maker's right/up/aft frame.
       let [x,y,z]=[-v[2],v[0],-v[1]];
@@ -82,7 +86,7 @@
       if(!candidates.length)return;
       const main=candidates.sort((a,b)=>b.area-a.area)[0];
       const selected=candidates.filter(w=>Math.abs((Math.max(...w.points.map(v=>v[0]))+Math.min(...w.points.map(v=>v[0])))/2-(Math.max(...main.points.map(v=>v[0]))+Math.min(...main.points.map(v=>v[0])))/2)<length*.3);
-      const points=selected.flatMap(w=>w.points).filter(v=>side*v[1]>.5),tip=points.reduce((a,b)=>side*a[1]>side*b[1]?a:b);
+      const points=[].concat(...selected.map(w=>w.points)).filter(v=>side*v[1]>.5),tip=points.reduce((a,b)=>side*a[1]>side*b[1]?a:b);
       const outer=points.filter(v=>side*v[1]>side*tip[1]*.65),lead=outer.reduce((a,b)=>a[0]>b[0]?a:b),trail=outer.reduce((a,b)=>a[0]<b[0]?a:b);
       return {tip,lead,trail,center:points.reduce((a,b)=>a.map((v,i)=>v+b[i]/points.length),[0,0,0])};
     };
@@ -98,7 +102,7 @@
     add('Right aft fuselage',sidePoint(.8,1),[0,1]);add('Tail',tail,[-1,0]);add('Left aft fuselage',sidePoint(.8,-1),[0,-1]);
     rest.filter(g=>g.point[1]<0).forEach(g=>add('Landing gear '+(g.index+1),g.point,[0,-1],'gear'));
     if(left){add('Left wing trailing edge',left.trail,[-1,-1]);add('Left wing tip',left.tip,[0,-1]);add('Left wing leading edge',left.lead,[1,-1]);}engineStops(-1);
-    const pitch=n('acf/_the_eqlbm',0)*Math.PI/180,all=polygons.flat();
+    const pitch=n('acf/_the_eqlbm',0)*Math.PI/180,all=[].concat(...polygons);
     return {version:1,source:'X-Plane ACF flight-model geometry',polygons,obstacles,landmarks,groundDown:n('acf/_h_eqlbm')*FT/Math.cos(pitch),groundSlope:Math.tan(pitch),lengthMeters:length,spanMeters:Math.max(...all.map(v=>v[1]))-Math.min(...all.map(v=>v[1]))};
   }
   const api={parseAcf,fromAcf};root.FSCAircraftStudy=api;if(typeof module!=='undefined')module.exports=api;

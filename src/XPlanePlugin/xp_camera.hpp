@@ -49,6 +49,12 @@ public:
     bool controlling() const { return mode_ == Mode::Control; }
     // A new user aircraft: its eyepoint is read again before the next cockpit view.
     void aircraftChanged() { eyeValid_ = false; }
+    void setAircraftEyepoint(const core::Vec3& body) override {
+        if (!acquired_ && body.finite()) {
+            eye_body_ = body;
+            eyeValid_ = true;
+        }
+    }
     // The horizontal field of view on screen, degrees: the module's while it drives the camera, else X-Plane's.
     double fovDeg() const;
     bool acquired() const { return acquired_; }

@@ -47,6 +47,14 @@ struct Qualification {
     std::string simVersion;
 };
 
+// On this MSFS build the two trailing angles from an eyepoint read
+// arrive as heading, roll. Writes and engine poses already use PBH.
+inline core::CameraPose fromCameraRead(SdkPose raw,const Qualification& q) {
+    if (raw.referential==Referential::Eyepoint && q.simVersion=="12.2.282174.999")
+        std::swap(raw.bankDeg,raw.headingDeg);
+    return fromSdk(raw,q.contract);
+}
+
 // Picks the record for `simVersion` from the stored qualification document ({"records": [...]});
 // unqualified defaults otherwise.
 Qualification qualificationFor(const nlohmann::json& doc, const std::string& simVersion);

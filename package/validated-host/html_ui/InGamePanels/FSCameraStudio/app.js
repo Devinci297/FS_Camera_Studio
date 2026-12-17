@@ -1935,7 +1935,7 @@
         else if(/^P /m.test(text))study=FSCAircraftStudy.fromAcf(FSCAircraftStudy.parseAcf(text));
         else {const config=FSCMsfsStudy.ini(text);study=FSCMsfsStudy.study(config,config);}
         FSCWalkaround.generate(study);
-        walkaroundSetup(includeMotion,{...study,modelKey:S.aircraft.modelKey,variantKey:S.aircraft.variantKey||'',fingerprint:study.fingerprint||'imported'});
+        walkaroundSetup(includeMotion,Object.assign({},study,{modelKey:S.aircraft.modelKey,variantKey:S.aircraft.variantKey||'',fingerprint:study.fingerprint||'imported'}));
       }catch(e){dialogError(e.message);}
     },'mc-primary']]);
   }
@@ -1949,7 +1949,7 @@
     body.closest('.mc-dialog').classList.add('mc-inspection-dialog');
     body.appendChild(make('p',aircraft&&aircraft.title||'Current aircraft','mc-note'));
     if(!study){
-      body.appendChild(make('p',studyError || aircraft?.geometry?.error || 'Aircraft geometry is not available yet. X-Plane reads the loaded ACF automatically. For MSFS, refresh the local configuration study. Protected geometry requires an imported study.'));
+      body.appendChild(make('p',studyError || (aircraft && aircraft.geometry && aircraft.geometry.error) || 'Aircraft geometry is not available yet. X-Plane reads the loaded ACF automatically. For MSFS, refresh the local configuration study. Protected geometry requires an imported study.'));
       body.appendChild(make('p','Walkaround needs the aircraft outline, datum, ground height and wheel positions before it can place inspection stops.','mc-note'));
       body.appendChild(button('Import aircraft source',()=>importWalkaroundStudy(includeMotion),'mc-secondary'));
       dialogActions([['Done',()=>closeDialog()]]);return;

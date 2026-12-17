@@ -24,7 +24,8 @@ inline nlohmann::json readAircraftGeometry(const std::filesystem::path& path) {
         if (!(component && (key.find("/_geo_xyz/")!=std::string::npos||key.find("/_part_")!=std::string::npos||key.ends_with("/_s_dim")||key.ends_with("/_r_dim"))) &&
             !key.starts_with("_gear/") && !(key.starts_with("_engn/")&&key.find("/_part_")!=std::string::npos) &&
             !(key.starts_with("_blad/")&&(key.find("/_part_")!=std::string::npos||key.ends_with("/_semilen_SEG"))) &&
-            !key.starts_with("acf/_cg") && key!="acf/_h_eqlbm" && key!="acf/_the_eqlbm" && key!="acf/_num_engn" && key!="acf/_num_prop") continue;
+            !key.starts_with("acf/_cg") && !key.starts_with("acf/_pe_xyz/") &&
+            key!="acf/_h_eqlbm" && key!="acf/_the_eqlbm" && key!="acf/_num_engn" && key!="acf/_num_prop") continue;
         try {
             std::size_t used=0;const auto text=line.substr(space+1);const double value=std::stod(text,&used);
             if(std::isfinite(value)&&text.find_first_not_of(" \t\r",used)==std::string::npos)properties[key]=value;

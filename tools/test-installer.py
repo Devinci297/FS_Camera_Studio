@@ -19,7 +19,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser()
-parser.add_argument('--version', default='0.6.0')
+parser.add_argument('--version', default=(ROOT / 'VERSION').read_text().strip())
 parser.add_argument('--live-receipt', default='build/review/hat-release/installed.json')
 parser.add_argument('--test-harness', action='store_true')
 args = parser.parse_args()
@@ -179,8 +179,17 @@ try:
     assert core_test.exists(), 'Run tools/test-updater.ps1 before installer validation'
     generated = subprocess.check_output([str(core_test), '--setup-args', str(CONTROL / 'installation.ini')], text=True).strip()
     assert '/VERYSILENT' in generated and '/COMPONENTS=msfs,xplane' in generated
+    if INFO.get('preserveXPlaneOnCombinedUpgrade'):
+        (xtarget / 'ui/app.js').write_text('// independently updated X-Plane panel')
+        (xtarget / 'win_x64/XPCameraStudio.xpl').write_bytes(b'independently updated X-Plane binary')
+        local_extra = xtarget / 'local-note.txt'
+        local_extra.write_text('Retain additional files with the existing plugin.')
+        (target / 'html_ui/InGamePanels/FSCameraStudio/app.js').write_text('// broken MSFS panel')
+    expected_plugin = inventory(xtarget)
     repair = subprocess.run('"' + str(SETUP) + '" ' + generated + ' /LOG="' + str(test / 'automatic-repair.log') + '"', timeout=90)
-    assert repair.returncode == 0 and inventory(target) == INFO['packageFiles'] and inventory(xtarget) == INFO['xplanePluginFiles']
+    assert repair.returncode == 0 and inventory(target) == INFO['packageFiles'] and inventory(xtarget) == expected_plugin
+    if INFO.get('preserveXPlaneOnCombinedUpgrade'):
+        local_extra.unlink()  # The baseline uninstall test below expects an empty tree.
     results.append({'test': 'automatic-updater-repair', 'exitCode': repair.returncode, 'passed': True})
     uninstall('both-simulators-uninstall')
     assert not xtarget.exists() and not (target.exists() and inventory(target))

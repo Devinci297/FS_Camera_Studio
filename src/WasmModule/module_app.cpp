@@ -4,6 +4,7 @@
 #include "fscs/profiles/json_util.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <cmath>
 
@@ -20,6 +21,51 @@ namespace {
 constexpr const char* kSlotA = "\\work\\fscs-store-a.json";
 constexpr const char* kSlotB = "\\work\\fscs-store-b.json";
 constexpr const char* kDiagnosticsFile = "\\work\\fscs-diagnostics.log";
+
+// A preloaded type library links aliases to profile IDs, so renaming a camera
+// or profile never loses its match. Explicit aircraft bindings take priority.
+std::string matchAirliner(const profiles::StoreState& st, const Aircraft& aircraft) {
+    // Streamed presets may have no readable package folder on disk. Match the
+    // full reported title before falling back to a type shared across add-ons.
+    if (!aircraft.title.empty()) {
+        for (const auto& [id, rec] : st.profiles) {
+            const auto& m = js::object(rec.current, "aircraftMatch");
+            if (js::str(m, "strategy") != "none" || js::str(rec.current, "scope") == "airport") continue;
+            for (const auto& title : js::array(m, "titles"))
+                if (title == aircraft.title) return id;
+        }
+    }
+    const auto& fleet = js::object(st.navigation, "airlinerLibrary");
+    const auto& aliases = js::object(fleet, "aliases");
+    if (aliases.empty()) return {};
+    std::string chosen;
+    int best = -1;
+    for (const auto* field : {&aircraft.variantKey, &aircraft.modelKey, &aircraft.title}) {
+        std::vector<std::string> tokens;
+        std::string part;
+        for (unsigned char c : *field) {
+            if (std::isalnum(c)) part += static_cast<char>(std::toupper(c));
+            else if (!part.empty()) { tokens.push_back(part); part.clear(); }
+        }
+        if (!part.empty()) tokens.push_back(part);
+        for (std::size_t i = 0; i < tokens.size(); ++i) {
+            std::string word;
+            for (std::size_t j = i; j < tokens.size() && j < i + 5; ++j) {
+                word += tokens[j];
+                const auto& value = js::get(aliases, word.c_str());
+                if (!value.is_array() || value.size() != 2 || !value[0].is_string() || !value[1].is_number_integer()) continue;
+                const int rank = value[1].get<int>();
+                if (rank <= best) continue;
+                const auto it = st.profiles.find(value[0].get<std::string>());
+                if (it == st.profiles.end() || js::str(it->second.current, "scope") == "airport" ||
+                    js::str(js::object(it->second.current, "aircraftMatch"), "strategy") != "none") continue;
+                chosen = it->first;
+                best = rank;
+            }
+        }
+    }
+    return chosen;
+}
 
 // Latest-state events: only the newest payload matters, so they are coalesced and flushed at <= 10 Hz.
 bool isStateEvent(const std::string& n) {
@@ -94,6 +140,7 @@ core::ManualInput manualFromJson(const json& j) {
 ModuleApp::ModuleApp(ICameraBackend& camera, IModuleServices& services, profiles::IStorageDriver& storage, std::string bootId,
                      std::string appVersion)
     : services_(services),
+      camera_(camera),
       storage_(storage),
       repo_(storage, kSlotA, kSlotB),
       coord_(camera, [this](const std::string& name, json payload) { onCoordinatorEvent(name, std::move(payload)); },
@@ -177,6 +224,7 @@ void ModuleApp::update(double now) {
         resolveAircraft_ = false;
         resolveAircraftProfile(now);
     }
+    if (repo_.loaded()) updatePilotCalibration(now);
     // UI gesture leases: expiry neutralises motion only, never releases the camera.
     for (auto it = gestures_.begin(); it != gestures_.end();) it = now > it->second.expires ? gestures_.erase(it) : std::next(it);
     core::ManualInput manual = add(router_.manualInput(), hostManual(hostHeld_));
@@ -207,7 +255,7 @@ void ModuleApp::update(double now) {
             c.action="CommitChanges"; handle(c,now);
         }
     }
-    services_.setNativeMouseEnabled(controllerCaptureDevice_ < 0 && simRunning_ && !paused_ && coord_.ownership() == Ownership::Active && profiles::parseHostSettings(working_.settings).mouseLookEnabled);
+    services_.setNativeMouseEnabled(controllerCaptureDevice_ < 0 && simRunning_ && !paused_ && !coord_.sweeping() && coord_.ownership() == Ownership::Active && profiles::parseHostSettings(working_.settings).mouseLookEnabled);
     flushState(now, false);
     writeDiagnostics(now);
 }
@@ -596,6 +644,7 @@ void ModuleApp::handle(const Command& c, double now) {
     const json& p = c.payload;
 
     if (a == "ReleaseCamera") {  // priority: always, regardless of boot/epoch/state
+        if (viewCalibration_.running()) viewCalibration_.cancel(coord_,now);
         coord_.release("Camera released", now);
         reply(c, AckStatus::Completed);
         return;
@@ -640,6 +689,19 @@ void ModuleApp::handle(const Command& c, double now) {
     if (handleSpotting(c, now)) return;
 
     // Navigation and camera control -------------------------------------------------------------------------
+    if (a == "RecalibratePilot") {
+        if (resolveAircraft_ || pilotChanged_ || pilotEpoch_ != coord_.epoch() || !coord_.profile() ||
+            js::str(p,"profileId") != coord_.profile()->profileId || !pilot_.applied ||
+            pilot_.state == PilotCalibration::State::Saving)
+            return reply(c,AckStatus::Rejected,"Wait for the aircraft and profile to finish loading.");
+        if (coord_.ownership()!=Ownership::Observing || coord_.gameControlled() || !simRunning_ || coord_.qualificationSession())
+            return reply(c,AckStatus::Rejected,"Release the camera and return to the default Pilot view first.");
+        pilot_.measureAgain(now);
+        viewCalibration_.begin(storage_,coord_,pilot_.identity,now,true);
+        viewCalibration_.setFactoryPilot(factoryPilot_.value_or(core::Vec3{}));
+        coord_.setPilotOffset(std::nullopt);
+        return reply(c,AckStatus::Completed);
+    }
     if (a == "SelectCamera") {
         const std::string id = js::str(p, "cameraId");
         if (!coord_.profile() || !coord_.profile()->camera(id)) return reply(c, AckStatus::Rejected, "That camera is not in the open profile.");
@@ -896,6 +958,21 @@ void ModuleApp::handle(const Command& c, double now) {
         } else if (from == "profile") {
             doc = committedProfile(js::str(p, "profileId", copyOf));
             if (!doc.is_object()) return reply(c, AckStatus::Rejected, "That profile does not exist.");
+        } else if (from == "generated") {
+            if (!bindToAircraft || expectedAircraft.empty() ||
+                js::str(p, "expectedVariantKey") != coord_.aircraft().variantKey)
+                return reply(c, AckStatus::Rejected, "The aircraft changed. Generate views again.");
+            doc = profiles::makeStarterProfile(name, aircraftModelKey_, aircraftTitle_);
+            doc["categories"] = js::get(p, "categories");
+            doc["cameras"] = js::get(p, "cameras");
+            doc["defaultCameraId"] = js::str(p, "defaultCameraId");
+            if (const auto ref = PilotCalibration::vector(js::get(p,"factoryPilotFRD")))
+                doc["calibration"]["factoryPilotFRD"] = {ref->x,ref->y,ref->z};
+            for (const auto& camera : js::array(doc, "cameras")) {
+                const auto mode = js::str(camera, "mode");
+                if (mode != "aircraftCockpit" && mode != "aircraftExterior")
+                    return reply(c, AckStatus::Rejected, "Only aircraft views can be generated.");
+            }
         } else if (from == "starter") {
             const bool forAircraft = js::boolean(p, "forAircraft", true) && !aircraftModelKey_.empty();
             doc = forAircraft && profiles::isA320(aircraftModelKey_, aircraftTitle_)
@@ -904,6 +981,12 @@ void ModuleApp::handle(const Command& c, double now) {
         } else return reply(c, AckStatus::Rejected, "Choose a valid profile source.");
         if (from != "starter") {
             if (js::str(doc,"scope")=="airport") return reply(c,AckStatus::Rejected,"Airport cameras are shared globally and cannot be copied into an aircraft profile.");
+            if ((from=="working" || from=="profile") && !js::has(js::object(doc,"calibration"),"factoryPilotFRD")) {
+                if (const auto ref=PilotCalibration::legacyPilot(js::object(doc,"aircraftMatch")))
+                    doc["calibration"]["factoryPilotFRD"]={ref->x,ref->y,ref->z};
+                else if (js::has(js::object(js::object(repo_.committed().navigation,"airlinerLibrary"),"types"),js::str(doc,"profileId").c_str()))
+                    doc["calibration"]["factoryPilotFRD"]={0,0,0};
+            }
             const auto validation = profiles::validateProfile(doc);
             if (!validation.ok() || validation.readOnly)
                 return reply(c, AckStatus::Rejected, validation.readOnly ? "This profile needs a newer version of Camera Studio before it can be copied." : validation.summary());
@@ -913,6 +996,8 @@ void ModuleApp::handle(const Command& c, double now) {
         if (bindToAircraft)
             doc["aircraftMatch"] = {{"strategy", "aircraftPath"}, {"modelKey", aircraftModelKey_}, {"variantKey", nullptr},
                                     {"displayName", aircraftTitle_.empty() ? json(aircraftModelKey_) : json(aircraftTitle_)}, {"confirmed", false}};
+        if (from == "generated" && !coord_.aircraft().variantKey.empty())
+            doc["aircraftMatch"]["variantKey"] = coord_.aircraft().variantKey;
         if (from != "working" && aircraftDirty() && !js::boolean(p, "discard", false))
             return reply(c, AckStatus::Rejected, "unsavedChanges");
         CommitRequest req;
@@ -922,6 +1007,7 @@ void ModuleApp::handle(const Command& c, double now) {
         if (bindToAircraft) (*req.navigation)["lastByModel"][aircraftModelKey_] = js::get(doc, "profileId");
         req.requestId = c.uiInstanceId + ":" + c.requestId;
         PendingCommit pc{c.requestId, "create", working_.draftRevision, nullptr, js::str(doc, "profileId")};
+        if (from == "generated") pc.report = {{"generated", true}};
         reply(c, AckStatus::Pending, {}, {{"profileId", js::str(doc, "profileId")}});
         commit(std::move(req), std::move(pc), now);
         return;
@@ -1102,6 +1188,7 @@ void ModuleApp::onCoordinatorEvent(const std::string& name, json payload) {
         return;
     }
     if (name == "AircraftChanged") {
+        pilotChanged_ = true;
         const std::string key = js::str(payload, "modelKey");
         aircraftTitle_ = js::str(payload, "title");
         if (key != aircraftModelKey_) {
@@ -1176,6 +1263,7 @@ json ModuleApp::committedProfile(const std::string& profileId) const {
 
 json ModuleApp::profilesList() const {
     json list = json::array();
+    const auto& types = js::object(js::object(repo_.committed().navigation, "airlinerLibrary"), "types");
     for (const auto& [id, rec] : repo_.committed().profiles) {
         const auto& d = rec.current;
         if(js::str(d,"scope")=="airport")continue;
@@ -1185,6 +1273,7 @@ json ModuleApp::profilesList() const {
                         {"name", js::get(d, "name")},
                         {"displayName", js::get(m, "displayName")},
                         {"modelKey", js::get(m, "modelKey")},
+                        {"airlinerType", js::get(types, id.c_str())},
                         {"matchStrategy", js::str(m, "strategy", "none")},
                         {"cameraCount", js::array(d, "cameras").size()},
                         {"revision", js::get(d, "revision")},
@@ -1239,12 +1328,17 @@ void ModuleApp::recomputeDirty() {
 }
 
 void ModuleApp::publishWorking(double now, bool bindingsChanged) {
+    pilotChanged_ = true;
     json copy = combinedProfile();
     if (copy.is_object()) {
         auto runtimeProfile = profiles::toSnapshot(copy);
         // Airport-only libraries are global. Bind their runtime camera snapshot to
         // the loaded aircraft without changing the persisted airport identity.
         if (js::str(copy, "scope") == "airport") runtimeProfile.modelKey = coord_.aircraft().modelKey;
+        if (runtimeProfile.modelKey.empty() && runtimeProfile.profileId == matchAirliner(repo_.committed(), coord_.aircraft()))
+            runtimeProfile.modelKey = coord_.aircraft().modelKey;
+        const auto variant = js::str(js::object(copy,"aircraftMatch"), "variantKey");
+        if (!variant.empty() && variant != coord_.aircraft().variantKey) runtimeProfile.modelKey.clear();
         coord_.setProfile(std::move(runtimeProfile), now);
     } else {
         coord_.setProfile(std::nullopt, now);
@@ -1459,7 +1553,7 @@ void ModuleApp::commit(CommitRequest req, PendingCommit pending, double now) {
         }
         if (r.status == CommitStatus::Committed) {
             if (pc.kind == "create" || pc.kind == "bind" || pc.kind == "import" || pc.kind == "delete" || pc.kind == "airport") {
-                resolveAircraft_ = pc.kind == "bind";
+                resolveAircraft_ = resolveAircraft_ || pc.kind == "bind" || js::boolean(pc.report, "generated", false);
                 broadcastSnapshot();
             } else {
                 emitNow("DraftChanged", {{"draftRevision", working_.draftRevision},
@@ -1479,6 +1573,86 @@ void ModuleApp::commit(CommitRequest req, PendingCommit pending, double now) {
     });
 }
 
+void ModuleApp::updatePilotCalibration(double now) {
+    using State = PilotCalibration::State;
+    const auto* p = coord_.profile();
+    const bool xp = coord_.simVersion().starts_with("X-Plane");
+    if (pilotChanged_ || pilotEpoch_ != coord_.epoch()) {
+        pilotChanged_ = false;
+        const auto& ac = coord_.aircraft();
+        std::string key;
+        factoryPilot_.reset();
+        if (p && !p->readOnly && ac.known() && p->modelKey == ac.modelKey &&
+            js::str(working_.profile,"scope") != "airport" && js::str(working_.profile,"profileId") == p->profileId) {
+            const auto& match = js::object(working_.profile,"aircraftMatch");
+            const auto& cal = js::object(working_.profile,"calibration");
+            const auto& types = js::object(js::object(repo_.committed().navigation,"airlinerLibrary"),"types");
+            if (p->pilotRelative || js::has(types,p->profileId.c_str())) factoryPilot_ = core::Vec3{};
+            else if (auto ref = PilotCalibration::vector(js::get(cal,"factoryPilotFRD"))) factoryPilot_ = ref;
+            else factoryPilot_ = PilotCalibration::legacyPilot(match);
+            // A manual SDK-frame profile without a known reference already has
+            // absolute positions. A guessed offset would move the user's views.
+            if (xp || factoryPilot_) {
+                key = js::dump(json::array({xp ? "xp-body" : "msfs-eye",ac.modelKey,ac.variantKey,p->profileId,
+                    js::array(match,"titles").empty() ? "" : ac.title}));
+            }
+        }
+        if (pilotEpoch_ != coord_.epoch() || key != pilot_.identity) {
+            pilotEpoch_ = coord_.epoch();
+            coord_.setPilotOffset(std::nullopt);
+            pilot_.begin(storage_,std::move(key),now);
+            viewCalibration_.begin(storage_,coord_,pilot_.identity,now);
+            viewCalibration_.setFactoryPilot(factoryPilot_.value_or(core::Vec3{}));
+        }
+    }
+    const bool passive = simRunning_ && coord_.ownership()==Ownership::Observing && !coord_.gameControlled() &&
+                         !coord_.qualificationSession() && camera_.isOpen();
+    if (pilot_.state==State::Waiting) {
+        if (!passive) pilot_.pause();
+        else if (xp) {
+            if (const auto body=PilotCalibration::acfBody(js::object(lastAircraft_,"geometry")))
+                pilot_.save(storage_,*body);
+        } else pilot_.observe(storage_,camera_,now);
+    }
+    if (!pilot_.applied && pilot_.origin && passive) {
+        if (xp) camera_.setAircraftEyepoint(*pilot_.origin);
+        else if (factoryPilot_) {
+            core::CameraPose reference;
+            reference.positionFRD = *factoryPilot_;
+            const auto nominal = toSdk(reference,coord_.qualificationState().contract,Referential::Eyepoint);
+            const auto delta = *pilot_.origin - core::Vec3{nominal.x,nominal.y,nominal.z};
+            // Ignore sub-millimetre simulation noise in an already fitted set.
+            coord_.setPilotOffset(delta.length()<.001 ? core::Vec3{} : delta);
+        }
+        pilot_.applied = true;
+    }
+    const char* status = "";
+    switch (pilot_.state) {
+        case State::Idle: break;
+        case State::Loading: status="Checking pilot calibration"; break;
+        case State::Waiting: status=xp ? "Waiting for aircraft eyepoint" : "Waiting for the default forward Pilot view"; break;
+        case State::Saving: status="Saving pilot calibration"; break;
+        case State::Saved: status="Pilot calibration saved"; break;
+        case State::Restored: status="Using saved pilot calibration"; break;
+        case State::Temporary: status="Pilot calibration is temporary. Storage verification failed."; break;
+    }
+    if (pilot_.origin && !pilot_.applied) status="Pilot calibration ready on release";
+    viewCalibration_.tick(storage_,coord_,camera_,pilot_,js::object(lastAircraft_,"geometry"),
+                          simRunning_ && !paused_ && !pendingCommit_ && !working_.dirtyProfile,now);
+    const bool canRepeat=pilot_.applied && pilot_.state!=State::Saving && !viewCalibration_.running();
+    if ((*status || js::has(lastAircraft_,"pilotCalibration")) && (js::get(lastAircraft_,"pilotCalibration") != status ||
+        js::get(lastAircraft_,"viewCalibration") != viewCalibration_.status() ||
+        js::boolean(lastAircraft_,"calibratingViews",false)!=viewCalibration_.running() ||
+        js::boolean(lastAircraft_,"canRecalibrate",false)!=canRepeat)) {
+        lastAircraft_["pilotCalibration"] = status;
+        lastAircraft_["viewCalibration"] = viewCalibration_.status();
+        lastAircraft_["calibratingViews"] = viewCalibration_.running();
+        lastAircraft_["canRecalibrate"] = canRepeat;
+        emitState("AircraftChanged",lastAircraft_);
+        if (pilot_.state!=State::Idle) diag(std::string("pilot alignment: ")+status+" "+viewCalibration_.status());
+    }
+}
+
 void ModuleApp::resolveAircraftProfile(double now) {
     json reason = nullptr, match = nullptr;
     if (aircraftModelKey_.empty()) {
@@ -1489,7 +1663,8 @@ void ModuleApp::resolveAircraftProfile(double now) {
     }
     const auto& st = repo_.committed();
     const std::string preferred = js::str(js::object(st.navigation, "lastByModel"), aircraftModelKey_.c_str());
-    if (profiles::isA320(aircraftModelKey_, aircraftTitle_) && !aircraftDirty() && !pendingCommit_) {
+    const bool fleetOnly = !js::object(st.navigation, "airlinerLibrary").empty();
+    if (!fleetOnly && profiles::isA320(aircraftModelKey_, aircraftTitle_) && !aircraftDirty() && !pendingCommit_) {
         // A saved user profile takes precedence. Never install over or reopen it with starter poses.
         bool hasModelProfile = false;
         for (const auto& [id, rec] : st.profiles)
@@ -1509,7 +1684,7 @@ void ModuleApp::resolveAircraftProfile(double now) {
             return;
         }
     }
-    if (profiles::isC172(aircraftModelKey_, aircraftTitle_) && !aircraftDirty() && !pendingCommit_) {
+    if (!fleetOnly && profiles::isC172(aircraftModelKey_, aircraftTitle_) && !aircraftDirty() && !pendingCommit_) {
         // X-Plane's C172 has its own cockpit (and eyepoint): its own starter, beside any MSFS one already there.
         const bool xplane = coord_.simVersion().rfind("X-Plane", 0) == 0;
         const std::string templateId = xplane ? profiles::kC172XPlaneTemplate : profiles::kC172Template;
@@ -1535,19 +1710,32 @@ void ModuleApp::resolveAircraftProfile(double now) {
     }
     std::string chosen;
     std::string strategy;
+    int bestRank = -1;
     for (const auto& [id, rec] : st.profiles) {
         const json& m = js::object(rec.current, "aircraftMatch");
         if (js::str(m, "modelKey") != aircraftModelKey_) continue;
-        if (chosen.empty() || id == preferred) {
+        // A single package may contain several fuselage lengths and cockpit origins.
+        const auto variant = js::str(m, "variantKey");
+        if (!variant.empty() && variant != coord_.aircraft().variantKey) continue;
+        const int rank = (variant.empty() ? 0 : 2) + (id == preferred ? 1 : 0);
+        if (rank > bestRank) {
+            bestRank = rank;
             chosen = id;
             strategy = js::str(m, "strategy");
         }
+    }
+    if (chosen.empty() && fleetOnly) {
+        chosen = matchAirliner(st, coord_.aircraft());
+        strategy = "airlinerType";
     }
     const std::string openId = working_.profile.is_object() ? js::str(working_.profile, "profileId") : "";
     if (!chosen.empty()) {
         match = chosen;
         reason = strategy == "userConfirmedModelVariant" ? "Matched because you chose this profile for this aircraft"
                                                           : "Matched by the aircraft's package";
+        if (strategy == "airlinerType") reason = "Matched by airliner type";
+        if (strategy == "airlinerType" && !js::array(js::object(st.profiles.at(chosen).current, "aircraftMatch"), "titles").empty())
+            reason = "Matched by aircraft title";
         if (chosen != openId) {
             if (!aircraftDirty() && !pendingCommit_) {
                 openProfile(chosen, now);
@@ -1555,7 +1743,7 @@ void ModuleApp::resolveAircraftProfile(double now) {
             } else {
                 reason = "A matching profile exists; save or discard the open changes to switch to it";
             }
-        } else if (!coord_.profile()) {
+        } else if (!coord_.profile() || coord_.profile()->modelKey != aircraftModelKey_) {
             // Aircraft/reconnect events clear the runtime snapshot, even when the editor already holds
             // the matching profile. Restore the working draft without reopening or losing unsaved edits.
             publishWorking(now, false);
@@ -1565,6 +1753,10 @@ void ModuleApp::resolveAircraftProfile(double now) {
     } else {
         reason = "No camera profile for this aircraft yet";
     }
+    // A different variant can share the same package folder. Re-evaluate
+    // compatibility even when the editor must keep an unsaved draft open.
+    if (chosen != openId && coord_.profile() && coord_.profile()->profileId == openId)
+        publishWorking(now, false);
     lastAircraft_["matchProfileId"] = match;
     lastAircraft_["matchReason"] = reason;
     emitState("AircraftChanged", lastAircraft_);

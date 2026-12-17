@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstring>
 #include <algorithm>
+#include <cmath>
 
 namespace fscs::host {
 
@@ -16,7 +17,7 @@ namespace {
 
 enum : DWORD { kEvtAircraftLoaded = 1, kEvtFlightLoaded, kEvtSim, kEvtPause, kEvtMouseRight, kEvtMouseX, kEvtMouseY, kEvtTest = 900, kEvtTestPovRelease = 901, kEvtInputBase = 1000, kEvtPovReleaseBase = 4000 };
 enum : DWORD { kReqAircraftState = 1, kReqTitle, kReqTitleOnce, kReqMotion, kReqPosition, kReqGround, kReqTraffic, kReqTarget };
-enum : DWORD { kDefTitle = 1, kDefMotion, kDefPosition, kDefGround, kDefTraffic, kDefTarget };
+enum : DWORD { kDefTitle = 1, kDefMotion, kDefPosition, kDefGround, kDefTraffic, kDefTarget, kDefDimensions, kDefEye };
 enum : DWORD { kInputGroup = 1, kTestInputGroup = 2, kMouseInputGroup = 3, kMouseAxesGroup = 4, kCaptureInputGroup = 5, kAxisGroup = 6, kAxisCaptureGroup = 7 };
 // Gamepad sticks: one private client event per mapped axis, and a fresh block of events for each Listen request so a
 // queued sample from an earlier request is never read as the new one's rest value.
@@ -88,6 +89,9 @@ void SimSession::setup() {
     SimConnect_SubscribeToSystemEvent(h, kEvtSim, "Sim");
     SimConnect_SubscribeToSystemEvent(h, kEvtPause, "Pause_EX1");
     SimConnect_AddToDataDefinition(h, kDefTitle, "TITLE", nullptr, SIMCONNECT_DATATYPE_STRING256);
+    SimConnect_AddToDataDefinition(h, kDefDimensions, "WING SPAN", "meters", SIMCONNECT_DATATYPE_FLOAT64);
+    SimConnect_AddToDataDefinition(h, kDefDimensions, "VISUAL MODEL RADIUS", "meters", SIMCONNECT_DATATYPE_FLOAT64);
+    SimConnect_AddToDataDefinition(h, kDefEye, "EYEPOINT POSITION", nullptr, SIMCONNECT_DATATYPE_XYZ);
     SimConnect_RequestDataOnSimObject(h, kReqTitle, kDefTitle, SIMCONNECT_OBJECT_ID_USER, SIMCONNECT_PERIOD_SECOND,
                                       SIMCONNECT_DATA_REQUEST_FLAG_CHANGED);
     SimConnect_RequestSystemState(h, kReqAircraftState, "AircraftLoaded");
@@ -426,7 +430,15 @@ bool SimSession::captureControllerInputs(int deviceId, std::uint64_t generation)
     return true;
 }
 
-void SimSession::requestTitle() {
+void SimSession::requestAircraft(const std::string& path) {
+    staged_.push_back(backend_event::AircraftLoaded{path});
+    studyPath_ = path;
+    dimensions_ = nlohmann::json::object();
+    studyRequest_ += 2; // Ignore late samples when the pilot switches aircraft.
+    if (!handle_ || path.empty()) return;
+    for (unsigned i = 0; i < 2; ++i)
+        SimConnect_RequestDataOnSimObject(asHandle(handle_), studyRequest_ + i, i ? kDefEye : kDefDimensions,
+                                         SIMCONNECT_OBJECT_ID_USER, SIMCONNECT_PERIOD_ONCE);
     // The periodic CHANGED request may have reported the title before the aircraft was known; ask once more.
     if (handle_) SimConnect_RequestDataOnSimObject(asHandle(handle_), kReqTitleOnce, kDefTitle, SIMCONNECT_OBJECT_ID_USER, SIMCONNECT_PERIOD_ONCE);
 }
@@ -502,8 +514,7 @@ void SimSession::onRecv(const void* raw, unsigned long size) {
         case SIMCONNECT_RECV_ID_EVENT_FILENAME: {
             const auto* f = static_cast<const SIMCONNECT_RECV_EVENT_FILENAME*>(data);
             if (f->uEventID == kEvtAircraftLoaded) {
-                staged_.push_back(backend_event::AircraftLoaded{f->szFileName});
-                requestTitle();
+                requestAircraft(f->szFileName);
             }
             else if (f->uEventID == kEvtFlightLoaded) staged_.push_back(backend_event::FlightLoaded{f->szFileName});
             break;
@@ -552,13 +563,30 @@ void SimSession::onRecv(const void* raw, unsigned long size) {
         case SIMCONNECT_RECV_ID_SYSTEM_STATE: {
             const auto* s = static_cast<const SIMCONNECT_RECV_SYSTEM_STATE*>(data);
             if (s->dwRequestID == kReqAircraftState && s->szString[0]) {
-                staged_.push_back(backend_event::AircraftLoaded{s->szString});
-                requestTitle();
+                requestAircraft(s->szString);
             }
             break;
         }
         case SIMCONNECT_RECV_ID_SIMOBJECT_DATA: {
             const auto* d = static_cast<const SIMCONNECT_RECV_SIMOBJECT_DATA*>(data);
+            if (d->dwRequestID == studyRequest_ || d->dwRequestID == studyRequest_ + 1) {
+                const bool eye = d->dwRequestID != studyRequest_;
+                const auto bytes = (eye ? 3 : 2) * sizeof(double);
+                if (studyPath_.empty() || d->dwDefineCount != (eye ? 1u : 2u) ||
+                    data->dwSize < offsetof(SIMCONNECT_RECV_SIMOBJECT_DATA, dwData) + bytes) break;
+                double v[3]{};
+                std::memcpy(v, &d->dwData, bytes);
+                if (eye) {
+                    // The eyepoint is relative to datum. Only use lateral seat offset
+                    // here. Exterior cameras are relative to the visual model.
+                    if (std::isfinite(v[0])) dimensions_["eyeRightMeters"] = v[0] * .3048;
+                } else {
+                    if (std::isfinite(v[0]) && v[0] > 0) dimensions_["spanMeters"] = v[0];
+                    if (std::isfinite(v[1]) && v[1] > 0) dimensions_["radiusMeters"] = v[1];
+                }
+                staged_.push_back(backend_event::AircraftGeometry{studyPath_, dimensions_});
+                break;
+            }
             if(d->dwRequestID==kReqPosition)userObjectId_=static_cast<std::uint32_t>(d->dwObjectID); // the user aircraft is never a spotting target
             if(d->dwRequestID==kReqPosition && d->dwDefineCount==4 && data->dwSize>=offsetof(SIMCONNECT_RECV_SIMOBJECT_DATA,dwData)+4*sizeof(double)){
                 double v[4];std::memcpy(v,&d->dwData,sizeof(v));staged_.push_back(backend_event::AircraftPosition{v[0],v[1],v[2],v[3]});

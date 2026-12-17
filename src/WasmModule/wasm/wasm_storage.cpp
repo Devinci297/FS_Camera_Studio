@@ -1,4 +1,9 @@
 #include "wasm_storage.hpp"
+#if defined(_MSFS_WASM)
+#include "fscs_airliners.hpp"
+#else
+static std::optional<std::string> factoryAsset(const std::string&) { return std::nullopt; }
+#endif
 
 #include "fscs/profiles/json_util.hpp"
 
@@ -84,9 +89,10 @@ void WasmStorage::writeFile(const std::string& path, std::string bytes, std::fun
 }
 
 void WasmStorage::readFile(const std::string& path, std::function<void(std::optional<std::string>)> done) {
+    if (path=="\\work\\fscs-factory-v1.json") return done(factoryAsset(path));
     FILE* file = std::fopen(path.c_str(), "rb");
     if (!file) {
-        done(std::nullopt);  // A missing slot is normal on first run.
+        done(factoryAsset(path));
         return;
     }
     std::optional<std::string> bytes;

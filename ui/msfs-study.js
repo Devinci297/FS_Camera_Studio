@@ -50,7 +50,11 @@ function study(config,engines={}) {
     let parts=value.split(',').map(s=>s.trim()),name='';
     // Named legacy tuple and 2024 hash-map entries are both accepted.
     if(value.includes('#')||/^Name:/i.test(value)) {
-      const fields=Object.fromEntries(value.split('#').map(p=>{const i=p.indexOf(':');return[p.slice(0,i).trim().toLowerCase(),p.slice(i+1).trim()];}));
+      const fields = Object.create(null);
+      for (const field of value.split('#')) {
+        const separator = field.indexOf(':');
+        if (separator >= 0) fields[field.slice(0, separator).trim().toLowerCase()] = field.slice(separator + 1).trim();
+      }
       if(!fields.properties)throw Error('Unsupported contact-point format');
       parts=fields.properties.split(',').map(s=>s.trim());name=fields.name||'';
     } else if(!Number.isFinite(Number(parts[0]))){name=parts.shift();}
@@ -100,5 +104,24 @@ function study(config,engines={}) {
   return {version:1,source:'Aircraft configuration envelope',polygons,landmarks,groundDown,groundSlope:Math.tan(pitch),lengthMeters:length*FT,spanMeters:wing.span*FT};
 }
 
-const api={ini,study};root.FSCMsfsStudy=api;if(typeof module!=='undefined')module.exports=api;
+// Only pilot and instrument definitions are eye-relative. Never apply a chase,
+// world or VR camera offset as a clickable cockpit position.
+function cockpit(config) {
+  const views=[];
+  for(const key of Object.keys(config)){
+    if(!/^cameradefinition\.\d+\.category$/.test(key)||!/^cockpit$/i.test(config[key]))continue;
+    const get=k=>config[key.slice(0,-8)+k]||'';
+    const kind=get('subcategory'),item=get('subcategoryitem');
+    if(!/^(pilot|instrument)$/i.test(kind)||/vr/i.test(item))continue;
+    const tuple=k=>get(k).split(',').map(s=>s.trim()?Number(s):NaN);
+    const xyz=tuple('initialxyz'),pbh=tuple('initialpbh');
+    if(![xyz,pbh].every(v=>v.length===3&&v.every(Number.isFinite))||
+       xyz.some(v=>Math.abs(v)>20)||Math.abs(pbh[0])>90||Math.abs(pbh[2])>180)continue;
+    const label=(get('title')||item||kind).replace(/[^a-z0-9 ._+-]/gi,' ').trim().slice(0,48);
+    views.push({name:label||kind,position:[xyz[2],xyz[0],-xyz[1]],heading:pbh[2],pitch:-pbh[0],instrument:/instrument/i.test(kind)});
+    if(views.length>=16)break;
+  }
+  return views;
+}
+const api={ini,study,cockpit};root.FSCMsfsStudy=api;if(typeof module!=='undefined')module.exports=api;
 })(typeof globalThis!=='undefined'?globalThis:window);

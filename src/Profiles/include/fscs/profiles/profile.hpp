@@ -106,6 +106,7 @@ struct ProfileSnapshot {
     bool readOnly = false;
     std::vector<CategoryEntry> categories;
     std::vector<CameraEntry> cameras;
+    bool pilotRelative = false;
 
     const CameraEntry* camera(const std::string& id) const;
     const CameraEntry* cameraByViewId(int viewId) const;

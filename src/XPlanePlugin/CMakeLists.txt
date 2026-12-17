@@ -18,6 +18,19 @@ set_target_properties(fscs_core fscs_profiles fscs_protocol fscs_modulelib PROPE
 add_library(xpcs_plugin MODULE plugin_main.cpp xp_airports.cpp xp_camera.cpp xp_mouse.cpp xp_panels.cpp xp_storage.cpp
     xp_traffic.cpp xp_key_bindings.cpp)
 find_package(Threads REQUIRED)  # the apt.dat index runs on a worker thread
+find_program(FSCS_NODE node REQUIRED)
+set(fleet_header "${CMAKE_CURRENT_BINARY_DIR}/fscs_airliners.hpp")
+add_custom_command(OUTPUT "${fleet_header}"
+    COMMAND "${FSCS_NODE}" tools/bundle-airliners.cjs XP "${fleet_header}"
+    WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+    DEPENDS ${PROJECT_SOURCE_DIR}/tools/bundle-airliners.cjs ${PROJECT_SOURCE_DIR}/tools/build-view-targets.cjs
+            ${PROJECT_SOURCE_DIR}/tools/airframe-references.cjs ${PROJECT_SOURCE_DIR}/tools/export-airliners.cjs
+            ${PROJECT_SOURCE_DIR}/tools/installed-airliners.cjs ${PROJECT_SOURCE_DIR}/ui/airliners.js
+            ${PROJECT_SOURCE_DIR}/ui/camera-plan.js ${PROJECT_SOURCE_DIR}/ui/math.js
+            ${PROJECT_SOURCE_DIR}/assets/airliners/installed-calibrations.json ${PROJECT_SOURCE_DIR}/assets/airliners/view-depths.json
+    VERBATIM)
+target_sources(xpcs_plugin PRIVATE "${fleet_header}")
+target_include_directories(xpcs_plugin PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_link_libraries(xpcs_plugin PRIVATE fscs_modulelib fscs_json Threads::Threads)
 target_include_directories(xpcs_plugin SYSTEM PRIVATE "${FSCS_XPSDK_DIR}/CHeaders/XPLM")
 target_compile_definitions(xpcs_plugin PRIVATE XPCS_VERSION="${XPCS_VERSION}"

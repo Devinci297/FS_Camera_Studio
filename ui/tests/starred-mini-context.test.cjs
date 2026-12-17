@@ -37,6 +37,11 @@ const assert=require('node:assert/strict'),path=require('node:path');
     assert.equal(await page.locator('#mc-dock-favorites [data-favorite]').count(),0);
     assert.ok(await page.locator('#mc-next').isDisabled());
     assert.match(await page.locator('#mc-dock-favorites').innerText(),/No starred cameras/);
+    await page.locator('#mc-dock-favorites').getByRole('button',{name:/Show all/}).click();
+    assert.ok(await page.locator('#mc-dock-favorites [data-favorite]').count()>=3);
+    assert.ok(await page.locator('#mc-next').isEnabled());
+    await page.locator('#mc-dock-favorites').getByRole('button',{name:'Starred only'}).click();
+    assert.equal(await page.locator('#mc-dock-favorites [data-favorite]').count(),0);
     await page.locator('#mc-mini-panel').screenshot({path:'build/review/starred-mini-empty.png'});
    }
    assert.deepEqual(errors,[]);await page.close();

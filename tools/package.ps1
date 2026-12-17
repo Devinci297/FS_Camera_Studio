@@ -47,7 +47,8 @@ $definition = Join-Path $project 'PackageDefinitions\fs-camera-studio.xml'
 # Web UI
 $panelDir = Join-Path $project 'PackageSources\html_ui\InGamePanels\FSCameraStudio'
 New-Item -ItemType Directory -Force $panelDir | Out-Null
-foreach ($f in 'app.css', 'app.js', 'walkaround.js', 'aircraft-study.js', 'msfs-study.js', 'aircraft-footprints.js', 'bridge.js', 'icons.js', 'math.js', 'msfs-panel.js', 'version.js', 'updates.js', 'save-feedback.js') {
+Copy-Item (Join-Path $root 'ui\studio.css') $panelDir
+foreach ($f in 'app.css', 'app.js', 'airliners.js', 'camera-plan.js', 'walkaround.js', 'aircraft-study.js', 'msfs-study.js', 'aircraft-footprints.js', 'bridge.js', 'icons.js', 'math.js', 'msfs-panel.js', 'version.js', 'updates.js', 'save-feedback.js') {
     Copy-Item (Join-Path $root "ui\$f") $panelDir
 }
 
@@ -62,6 +63,7 @@ Copy-Item -Recurse (Join-Path $root "ui\icons") $panelDir
 # Panel pages: the shared index.html wrapped in the simulator's <ingame-ui> host, with the sim's CommBus library.
 # Files are read and written as UTF-8 without BOM (Windows PowerShell's defaults would mangle non-ASCII text).
 $utf8 = New-Object Text.UTF8Encoding($false)
+[IO.File]::WriteAllText((Join-Path $panelDir 'version.js'), "window.FSCS_BUILD_VERSION = '$Version';`n", $utf8)
 $index = [IO.File]::ReadAllText((Join-Path $root 'ui\index.html'), $utf8)
 Copy-Item (Join-Path $root 'package\panel\panel-host.css') $panelDir
 $simHead = @'
@@ -89,6 +91,12 @@ foreach ($p in $panels) {
     }
     # The browser preview's Content-Security-Policy would block the simulator's own scripts; the sim sandbox applies.
     $html = [regex]::Replace($html, '<meta http-equiv="Content-Security-Policy"[^>]*>\s*', '')
+    $surfaceClass = 'surface-' + $p.Surface
+    $initialMode = if ($p.Surface -eq 'main') { 'edit' } else { 'mini' }
+    $html = $html.Replace('<html lang="en">', ('<html lang="en" class="' + $surfaceClass + '">'))
+    $html = $html.Replace('class="surface-demo"', ('class="' + $surfaceClass + '"'))
+    $html = $html.Replace('class="demo" data-surface="demo"', ('data-surface="' + $p.Surface + '"'))
+    $html = $html.Replace('data-mode="fly"', ('data-mode="' + $initialMode + '"'))
     $html = $html.Replace('<link rel="stylesheet" href="app.css">',
         $simHead + '<link rel="stylesheet" href="app.css">' + "`n" + '<link rel="stylesheet" href="panel-host.css">')
     $open = '<ingame-ui id="' + $p.Id + '" panel-id="' + $p.PanelId + '" title="' + $p.Title + '" ' + $p.Attrs + '>'
@@ -148,6 +156,12 @@ $entries = Get-ChildItem -Recurse -File $pkg | Where-Object { $_.Name -ne 'layou
         }
     }
 $layout = [ordered]@{ content = @($entries) } | ConvertTo-Json -Depth 4
+$manifestFile = Join-Path $pkg 'manifest.json'
+$manifest = Get-Content -LiteralPath $manifestFile -Raw | ConvertFrom-Json
+if ($manifest.package_order_hint -ceq '') {
+    $manifest.PSObject.Properties.Remove('package_order_hint')
+    [IO.File]::WriteAllText($manifestFile, ($manifest | ConvertTo-Json -Depth 16), $utf8)
+}
 [IO.File]::WriteAllText((Join-Path $pkg 'layout.json'), $layout, (New-Object Text.UTF8Encoding($false)))
 Write-Host "layout.json written ($(@($entries).Count) files)."
 Write-Host "Package: $(Join-Path $output 'Packages\fs-camera-studio')"

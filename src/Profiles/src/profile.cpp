@@ -546,6 +546,7 @@ ProfileSnapshot toSnapshot(const json& doc) {
     const json& m = js::object(doc, "aircraftMatch");
     s.matchStrategy = js::str(m, "strategy", "none");
     s.modelKey = js::str(m, "modelKey");
+    s.pilotRelative = js::boolean(js::object(doc, "calibration"), "nativePilotOrigin", false);
     s.adapterContract = js::str(js::object(doc, "calibration"), "adapterContract", "pending-qualification");
     s.defaultCameraId = js::str(doc, "defaultCameraId");
     for (const auto& f : js::array(doc, "requiredSchemaFeatures"))

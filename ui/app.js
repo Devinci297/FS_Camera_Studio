@@ -105,32 +105,7 @@
     const next = icon(name); window.FSCIcons.tint(next, control.style.color);
     if (svg) svg.parentNode.replaceChild(next, svg); else control.insertBefore(next, control.firstChild);
   }
-  function viewIcon(name, isCategory) {
-    const text = (name || '').toLowerCase();
-    if (/runway|threshold|approach/.test(text)) return 'view-runway';
-    if (/gate|jetway/.test(text)) return 'view-gate';
-    if (/apron|parking|ramp/.test(text)) return 'view-apron';
-    if (/taxi/.test(text)) return 'view-taxiway';
-    if (/tower/.test(text)) return 'view-tower';
-    if (/airport/.test(text)) return 'map-pin';
-    if (/pfd|mfd|instrument|g1000|radio|avionics|autopilot/.test(text)) return 'view-instrument';
-    if (/throttle|mixture|trim|control|pedal/.test(text)) return 'view-controls';
-    if (/cabin|seat|copilot|passenger/.test(text)) return 'view-seat';
-    if (/wing/.test(text)) return 'view-wing';
-    if (/tail|rear/.test(text)) return 'view-tail';
-    if (/front|nose/.test(text)) return 'view-front';
-    if (/walk.?around/.test(text)) return 'view-walkaround';
-    if (/fly.?by|flypast|fly.?past/.test(text)) return 'view-flyby';
-    if (/orbit/.test(text)) return 'view-orbit';
-    if (/cinematic|movie|film/.test(text)) return 'view-cinematic';
-    if (/spotting|spotter|binocular/.test(text)) return 'view-spotting';
-    if (/window/.test(text)) return 'view-window';
-    if (/gear|wheel/.test(text)) return 'view-wheel';
-    if (/drone/.test(text)) return 'view-drone';
-    if (/pilot|cockpit|flight deck|landing/.test(text)) return 'view-cockpit';
-    if (/exterior|external/.test(text)) return 'plane';
-    return isCategory ? 'folder-open' : 'camera';
-  }
+  const {viewIcon,newCamera}=FSCCameraPlan;
   function decorateName(control, name, isCategory, chosenIcon, color) {
     const label = control.querySelector('span');
     if (!label) return;
@@ -347,7 +322,6 @@
   };
   const PRECISION = { fine: [0.001, 0.1], normal: [0.01, 1], coarse: [0.1, 5] };
   const UI_FOV = [30, 110];
-  const DEFAULT_FOV_RAD = 1.0821;
   const COMMANDS = [
     ['nextCamera', 'Next camera', 'Follow the current category order'],
     ['previousCamera', 'Previous camera', 'Step back in the current category'],
@@ -395,6 +369,7 @@
     profiles: [], working: null, pendingCommit: null, look: null, userReleased: false, fault: null,
     page: 'cameras', tab: 'position', precision: 'normal', expanded: {}, angleCache: null,
     miniCategory: null,
+    miniExpandedGroup: null,
     walkaround: {running:false,categoryId:null,intervalSeconds:5,loop:true},
     queue: [], inflight: null, flushTimer: 0, lastFlush: 0, idleWaiters: [], commitWaiters: {}, completedCommits: {},
     snapshotWaiters: [], pendingCapture: null, dismissedAircraftKey: null, miniPicking: false, editTimer: 0,
@@ -982,6 +957,7 @@
     root.style.minHeight = Math.ceil(height) + 'px';
   }
   function openDialog(title, onClose) {
+    $('mc-dialog-shade').classList.remove('mc-plan-shade');
     clearTimeout(toastTimer); $('mc-toast').hidden = true;
     $('mc-dialog-shade').classList.remove('mc-tracking-shade');
     $('mc-dialog-shade').classList.remove('mc-binding-shade', 'mc-airport-override-shade', 'mc-context-shade', 'mc-airport-shade', 'mc-mouselook-shade', 'mc-walkaround-shade', 'mc-confirm-shade', 'mc-inspection-shade');
@@ -1150,11 +1126,15 @@
     if (reason) { announce(reason, 'warn'); return; }
     command('EnableCamera', {});
   }
+  function miniViews(group) {
+    if (!group) return [];
+    return group.cameraIds.map(camIn).filter(v=>v&&(v.favorite||S.miniExpandedGroup===group.id));
+  }
   function cycleCamera(delta) {
     const reason = controlBlockReason();
     if (reason) { announce(reason, 'warn'); return; }
     if(IS_MINI){
-      const group=catIn(S.miniCategory)||(categoryOf((dockCamera()||{}).id)),views=group?group.cameraIds.map(camIn).filter(v=>v&&v.favorite):[];
+      const group=catIn(S.miniCategory)||categoryOf((dockCamera()||{}).id),views=miniViews(group);
       if(!views.length)return;
       const index=views.findIndex(v=>v.id===(dockCamera()||{}).id),next=index<0?(delta>0?0:views.length-1):(index+(delta>0?1:-1)+views.length)%views.length;
       activateCamera(views[next].id);return;
@@ -1318,6 +1298,7 @@
     renderTree(); renderDetails(); renderDock();
   }
   function renderTree() {
+    $$('.mc-library-filter button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.libraryFilter===(S.libraryFilter||'all'))));
     const tree = $('mc-camera-tree');
     const toolbar=root.querySelector('.mc-browser-title');
     if(toolbar && $('mc-toggle-categories').parentNode!==toolbar)toolbar.insertBefore($('mc-toggle-categories'),$('mc-add'));
@@ -1330,6 +1311,7 @@
     keepFocus(tree, () => {
       empty(tree);
       const query = $('mc-search').value.trim().toLowerCase();
+      const filtering = query || (S.libraryFilter && S.libraryFilter!=='all');
       let visible = 0;
       const ro = readOnly();
       let airportRoot=null, aircraftHeading=false;
@@ -1340,15 +1322,19 @@
           const toggle=button('Airport '+group.airportIcao,()=>{S.airportExpanded=!S.airportExpanded;renderTree();},'mc-category-head mc-tree-scope-toggle',S.airportExpanded?'chevron-down':'chevron-right');toggle.setAttribute('aria-expanded',String(S.airportExpanded));airportRoot.appendChild(toggle);tree.appendChild(airportRoot);
           if(temporaryAirport(group.airportIcao)){airportRoot.dataset.temporary='true';airportRoot.appendChild(temporaryAirportNotice(group.airportIcao));}
         }
-        if(group.airportIcao&&!S.airportExpanded&&!query)return;
+        if(group.airportIcao&&!S.airportExpanded&&!filtering)return;
         const views = group.cameraIds.map(camIn).filter(Boolean);
-        const matches = views.filter(view => !query || view.name.toLowerCase().indexOf(query) >= 0 || group.name.toLowerCase().indexOf(query) >= 0);
-        if (query && !matches.length) return;
+        const matches = views.filter(view => {
+          if(S.libraryFilter==='star'&&!view.favorite||S.libraryFilter==='new'&&hasCommitted(view.id))return false;
+          return !query || view.name.toLowerCase().includes(query) || group.name.toLowerCase().includes(query)
+            || cameraShortcutLabel(view).toLowerCase().includes(query.replace(/\s/g,''));
+        });
+        if (filtering && !matches.length) return;
         visible += matches.length;
         const section = make('section', undefined, 'mc-category');
-        const open = Boolean(query) || Boolean(S.expanded[group.id]);
+        const open = Boolean(filtering) || Boolean(S.expanded[group.id]);
         const head = button('', () => { S.expanded[group.id] = !S.expanded[group.id]; renderTree(); }, 'mc-category-head');
-        add(head, icon(open ? 'chevron-down' : 'chevron-right'), make('span', group.name), make('span', String(views.length), 'mc-count'));
+        add(head, icon(open ? 'chevron-down' : 'chevron-right'), make('span', group.name), make('span', String(matches.length), 'mc-count'));
         decorateName(head, group.name, true, entityIcon(group, true), group.color);
         head.dataset.dropKind = 'category'; head.dataset.dropId = group.id;
         if (!ro) wireReorder(head, 'category', group.id);
@@ -1369,7 +1355,7 @@
         }
         (group.airportIcao ? airportRoot : tree).appendChild(section);
       });
-      if (!visible && query) tree.appendChild(make('div', 'No cameras match your search.', 'mc-empty'));
+      if (!visible && filtering) add(tree, make('div', 'No cameras match these filters.', 'mc-empty'),button('Clear filters',resetLibrary,'mc-secondary'));
     });
   }
   function cameraShortcutLabel(view) {
@@ -1877,18 +1863,216 @@
   }
 
   /* Camera & category operations */
-  function newCamera(categoryId, name, template) {
-    const base = template ? clone(template) : {
-      mode: 'aircraftCockpit', requiredCapabilities: ['cockpitPose', 'interaction', 'fov'],
-      positionMetersFRD: [0, 0, 0], orientationCameraToAnchorXYZW: [0, 0, 0, 1],
-      projection: { kind: 'simulatorFovRadians', value: DEFAULT_FOV_RAD, axis: 'adapterDefined' },
-      transition: { kind: 'smoothstep3', durationSeconds: 0.65, delaySeconds: 0 },
-      interaction: true, trackingPolicy: 'nativeIfQualified', effects: { enabled: false },
-      temporaryLookPolicy: 'resetOnRecall', followHorizon: 1, seedDefinitionName: null,
+  function resetLibrary(){
+    S.libraryFilter='all';
+    $('mc-search').value='';
+    renderTree();
+  }
+
+  function cameraPlanner(){
+    if(!aircraftLoaded())return;
+    const aircraft=S.aircraft,profileId=P()&&P().profileId;
+    const fleet=window.FSCAirliners;
+    const suggested=fleet.detect(aircraft);
+    const editable=()=>P()&&P().profileId===profileId&&!readOnly()&&P().aircraftMatch&&
+      (P().aircraftMatch.modelKey===aircraft.modelKey||aircraft.matchProfileId===profileId)&&
+      (!P().aircraftMatch.variantKey||P().aircraftMatch.variantKey===aircraft.variantKey);
+    const stillLoaded=()=>aircraftLoaded()&&aircraft.modelKey===S.aircraft.modelKey&&
+      (aircraft.variantKey||'')===(S.aircraft.variantKey||'');
+    const body=openDialog('Auto cameras');
+    $('mc-dialog-shade').classList.add('mc-plan-shade');
+    const layout=make('div',null,'mc-plan-layout'),left=make('div',null,'mc-plan-model'),right=make('div',null,'mc-plan-views');
+    add(body,layout);add(layout,left,right);
+    const picker=make('div',null,'mc-fleet-picker');
+    const search=make('input'),types=make('select');
+    search.type='search';search.id='mc-fleet-search';search.placeholder='Find an airliner or type code';
+    search.setAttribute('aria-label','Search airliner profiles');
+    types.id='mc-fleet-type';types.setAttribute('aria-label','Aircraft profile template');
+    add(picker,search,types);left.appendChild(picker);
+    const info=make('div');left.appendChild(info);
+    let active=suggested;
+    function populate(){
+      const q=search.value.toUpperCase().replace(/[^A-Z0-9]/g,'');
+      empty(types);
+      const option=(value,name)=>{const opt=make('option',name);opt.value=value;types.appendChild(opt);};
+      if(!q)option('','Other aircraft · Simulator study');
+      let first=null;
+      for(const e of fleet.entries){
+        if(q&&!e.aliases.some(a=>a.includes(q)))continue;
+        option(e.id,e.name+' · '+e.id);
+        if(!first)first=e;
+      }
+      if(q&&!first)option('','No matching airliner');
+      types.disabled=!!q&&!first;
+      if(types.disabled){
+        empty(info);empty(right);
+        info.appendChild(make('p','Try another name or type code. Clear the search to see the full fleet.'));
+        dialogError('');$('mc-dialog-actions').lastElementChild.disabled=true;
+        return;
+      }
+      const selected=q?(fleet.byId.get(q)||first):active;
+      types.value=selected?selected.id:'';
+      if(!right.childElementCount||selected!==active)renderTemplate(selected);
+    }
+    search.addEventListener('input',populate);
+    types.addEventListener('change',()=>renderTemplate(fleet.byId.get(types.value)));
+    populate();
+    function renderTemplate(entry){
+      active=entry;
+      empty(info);empty(right);
+      const model=entry?fleet.model(entry,aircraft):FSCCameraPlan.measure(aircraft,window.FSCAircraftFootprints);
+      const map=make('div',null,'mc-plan-map');
+      add(info,make('div',entry?'REAL-WORLD PROFILE':'AIRCRAFT','mc-eyebrow'),make('h4',entry?entry.name:aircraftName()),map,make('p',model.source+
+        (model.radius?'  ·  '+model.radius.toFixed(1)+' m model radius':'')));
+      const span=field('Span (m)',model.span.toFixed(2),'number'),length=field('Length (m)',model.length.toFixed(2),'number');
+      const dims=make('div',null,'mc-plan-dims');
+      add(dims,span.label,length.label);info.appendChild(dims);
+      span.input.id='mc-plan-span';length.input.id='mc-plan-length';
+      for(const f of [span,length]){
+        f.input.readOnly=!!entry;
+        Object.assign(f.input,{step:'0.01',min:'0.5',max:'400'});
+        f.input.addEventListener('input',refresh);
+      }
+      const estimate=[!model.spanKnown?'span':'',!model.lengthKnown?'length':''].filter(Boolean);
+      if(entry){
+        const facts=[];
+        if(entry.eye)facts.push('Pilot offset '+entry.eye.toFixed(2)+' m');
+        if(entry.gear)facts.push('Cockpit to main gear '+entry.gear.toFixed(2)+' m');
+        if(entry.width)facts.push('Cabin width '+entry.width.toFixed(2)+' m');
+        if(facts.length)add(info,make('p',facts.join(' · ')));
+      }else add(info,make('p',estimate.length?'Estimated '+estimate.join(' and ')+'. Adjust for this aircraft.':'Dimensions from the flight model.',estimate.length?'mc-estimate':''));
+      const seat=make('input'),base=current();
+      seat.type='checkbox';seat.id='mc-plan-seat';
+      if(!entry&&editable()&&base&&base.mode==='aircraftCockpit'){
+        const seatLabel=make('label',null,'mc-plan-seat');
+        add(seatLabel,seat,make('span','Use seat position from “'+base.name+'”'));
+        info.appendChild(seatLabel);seat.addEventListener('change',refresh);
+      }
+      const cockpitNote=make('p');info.appendChild(cockpitNote);
+      const dest=make('select');dest.id='mc-plan-destination';dest.setAttribute('aria-label','Save cameras to');
+      function option(value,label){const opt=make('option',label);opt.value=value;dest.appendChild(opt);}
+      option('new','New aircraft profile');
+      if(editable())option('append','Add to current draft');
+      const title=field('Profile name',model.fit?'iniBuilds A380-800 RR Basic':entry?entry.name:'Auto views','text');title.input.maxLength=60;
+      const destination=make('label','Destination','mc-field');destination.appendChild(dest);
+      add(right,destination,title.label,make('div','VIEW SET','mc-eyebrow'));
+      const checks=[],sections=[];
+      let views=FSCCameraPlan.plan(model);
+      for(const group of new Set(views.map(v=>v.group))){
+        const details=make('details'),summary=make('summary'),all=make('input');
+        all.type='checkbox';all.checked=true;all.setAttribute('aria-label','Select '+group);
+        const count=make('span',null,'mc-count');
+        add(summary,all,make('strong',group),count);details.appendChild(summary);
+        const members=[];
+        views.forEach((v,i)=>{
+          if(v.group!==group)return;
+          const label=make('label'),check=make('input');check.type='checkbox';check.checked=true;
+          checks[i]=check;members.push(check);
+          add(label,check,make('span',v.name),make('small',v.fov+'°'));
+          details.appendChild(label);check.addEventListener('change',refresh);
+        });
+        all.addEventListener('change',()=>{members.forEach(c=>c.checked=all.checked);refresh();});
+        sections.push({all,count,members});right.appendChild(details);
+      }
+      const note=make('p');right.appendChild(note);
+      dialogActions([['Cancel',()=>closeDialog()],['Create profile',apply,'mc-primary']]);
+      const submit=$('mc-dialog-actions').lastElementChild;
+      dest.addEventListener('change',refresh);title.input.addEventListener('input',refresh);
+      function refresh(){
+        const append=dest.value==='append';
+        title.label.hidden=append;
+        note.textContent=entry?'For '+aircraftName()+'. '+(append?'Save the draft to keep these views.':'Creates a separate profile.'):append?'Adds new categories. Save changes to keep them.':'Saves and opens a separate profile. Your current views stay intact.';
+        for(const {members,count,all} of sections){
+          const n=members.filter(c=>c.checked).length;
+          count.textContent=n+' / '+members.length;all.checked=n===members.length;all.indeterminate=!!n&&!all.checked;
+        }
+        const n=checks.filter(c=>c.checked).length;
+        submit.textContent=(append?'Add ':'Create ')+n+(n===1?' camera':' cameras');
+        submit.disabled=true;
+        try{
+          const adjusted=Object.assign({},model,{span:Number(span.input.value),length:Number(length.input.value),
+            seat:seat.checked?base.positionMetersFRD:null});
+          cockpitNote.textContent=model.fit?'Calibrated for the RR Basic cockpit and both cabin decks.':entry?'Estimated framing. Check panel and window alignment after loading.':(seat.checked?'Using your seat offset.':'Using the pilot eyepoint.')+' Check instrument framing in the sim.';
+          views=FSCCameraPlan.plan(adjusted);
+          if(Math.abs(model.length-adjusted.length)>.006||Math.abs(model.span-adjusted.span)>.006)adjusted.polygons=[];
+          drawPlan(map,adjusted,views.filter((v,i)=>checks[i].checked));
+          if(!append&&(!title.input.value.trim()||encodeURIComponent(title.input.value.trim()).replace(/%../g,'x').length>60))
+            throw Error('Enter a profile name up to 60 bytes.');
+          if(!n)throw Error('Select at least one view.');
+          dialogError('');submit.disabled=types.disabled;
+        }catch(e){dialogError(e.message);}
+      }
+      refresh();
+      async function apply(){
+        refresh();
+        if(submit.disabled)return;
+        const append=dest.value==='append';
+        if(!stillLoaded()||(P()&&P().profileId)!==profileId||(append&&!editable()))
+          return dialogError('The aircraft or profile changed. Reopen Auto cameras.');
+        const {categories:groups,cameras:list}=FSCCameraPlan.encode(views.filter((v,i)=>checks[i].checked),append);
+        if(append){
+          if(P().cameras.length+list.length>2000||P().categories.length+groups.length>100)
+            return dialogError('This profile is full. Choose a new profile or fewer views.');
+          const used=new Set(P().categories.map(g=>g.name));
+          for(const g of groups){
+            const base=g.name;
+            for(let i=2;used.has(g.name);i++)g.name=base+' '+i;
+            used.add(g.name);S.expanded[g.id]=true;
+          }
+          const ops=list.map(camera=>({op:'setCamera',camera}));
+          ops.push({op:'setCategories',categories:P().categories.concat(groups)});
+          applyOpsLocal(ops);queueOps(ops);
+          closeDialog();resetLibrary();setPage('cameras');selectCamera(list[0].id);
+          announce(list.length+' views added. Save changes to keep them.');
+          return;
+        }
+        const name=title.input.value.trim();
+        closeDialog();
+        const choice=await guardUnsaved('switching');
+        if(!choice)return;
+        if(!stillLoaded()||(P()&&P().profileId)!==profileId)return announce('Aircraft or profile changed. Generate views again.','warn');
+        if(await createProfile({name,from:'generated',forAircraft:true,expectedAircraftModelKey:aircraft.modelKey,
+          factoryPilotFRD:seat.checked ? undefined : views[0].position,
+          expectedVariantKey:aircraft.variantKey||'',discard:choice==='discard',categories:groups,cameras:list,defaultCameraId:list[0].id},
+          'Created '+list.length+' views for '+aircraftName()+'.'))resetLibrary();
+      }
+    }
+  }
+
+  // A scaled top view. Camera cones point at the same target as the saved poses.
+  function drawPlan(host,model,views){
+    empty(host);
+    const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+    svg.setAttribute('viewBox','-160 -126 320 252');svg.setAttribute('role','img');
+    svg.setAttribute('aria-label','Aircraft plan with selected exterior viewpoints');
+    const draw=(tag,attrs)=>{
+      const node=document.createElementNS(svg.namespaceURI,tag);
+      Object.keys(attrs).forEach(k=>node.setAttribute(k,attrs[k]));svg.appendChild(node);return node;
     };
-    delete base.glance; // the module derives it from the new camera's icon or name
-    delete base.cinematic; // and Cinematic mode inclusion from its view type
-    return Object.assign(base, { id: M.uuid(), categoryId, name, viewId: 0, favorite: true });
+    for(let i=-160;i<=160;i+=20)draw('path',{d:'M'+i+' -126v252M-160 '+i+'h320',class:'mc-plan-grid'});
+    for(const r of [45,90,115])draw('circle',{r,class:'mc-plan-ring'});
+    const outside=views.filter(v=>v.exterior);
+    const offsets=outside.map(v=>[v.position[1]-model.center[1],model.center[0]-v.position[0]]);
+    const scale=Math.min(150/model.length,200/model.span,...offsets.map(([x,y])=>Math.min(131/Math.abs(x),98/Math.abs(y))));
+    const w=model.span*scale/2,h=model.length*scale/2;
+    if(model.polygons.length){
+      for(const poly of model.polygons)draw('polygon',{points:poly.map(p=>[(p[1]-model.center[1])*scale,(model.center[0]-p[0])*scale].join(',')).join(' '),class:'mc-plan-hull'});
+    }else{
+      draw('path',{d:'M0 -100 Q8 -98 8 -70 L8 -30 97 9 100 20 8 0 6 65 34 84 34 92 4 85 0 100 -4 85 -34 92 -34 84 -6 65 -8 0 -100 20 -97 9 -8 -30 -8 -70 Q-8 -98 0 -100Z',transform:'scale('+w/100+' '+h/100+')',class:'mc-plan-hull'});
+    }
+    offsets.forEach(([right,down],i)=>{
+      const x=right*scale,y=down*scale;
+      const v=outside[i];
+      draw('path',{d:'M0 0L'+x+' '+y,class:'mc-plan-ray'});
+      draw('path',{d:'M0 0 L-12 -24 L12 -24Z',transform:'translate('+x+' '+y+') rotate('+v.heading+')',class:'mc-plan-cone'});
+      draw('circle',{cx:x,cy:y,r:4,class:'mc-plan-pin'});
+      const anchor=x>50?'end':x< -50?'start':'middle';
+      if(v.group==='Wing cameras')return;
+      const text=draw('text',{x,y:y+(y>0?17:-10),'text-anchor':anchor,class:'mc-plan-label'});
+      text.textContent=v.name;
+    });
+    if(views.some(v=>!v.exterior))draw('circle',{cx:0,cy:-h*.62,r:3.5,class:'mc-plan-eye'});
+    host.appendChild(svg);
   }
   function addCamera() {
     if (!P() || readOnly()) return;
@@ -1935,7 +2119,7 @@
         else if(/^P /m.test(text))study=FSCAircraftStudy.fromAcf(FSCAircraftStudy.parseAcf(text));
         else {const config=FSCMsfsStudy.ini(text);study=FSCMsfsStudy.study(config,config);}
         FSCWalkaround.generate(study);
-        walkaroundSetup(includeMotion,{...study,modelKey:S.aircraft.modelKey,variantKey:S.aircraft.variantKey||'',fingerprint:study.fingerprint||'imported'});
+        walkaroundSetup(includeMotion,Object.assign({},study,{modelKey:S.aircraft.modelKey,variantKey:S.aircraft.variantKey||'',fingerprint:study.fingerprint||'imported'}));
       }catch(e){dialogError(e.message);}
     },'mc-primary']]);
   }
@@ -1949,7 +2133,7 @@
     body.closest('.mc-dialog').classList.add('mc-inspection-dialog');
     body.appendChild(make('p',aircraft&&aircraft.title||'Current aircraft','mc-note'));
     if(!study){
-      body.appendChild(make('p',studyError || aircraft?.geometry?.error || 'Aircraft geometry is not available yet. X-Plane reads the loaded ACF automatically. For MSFS, refresh the local configuration study. Protected geometry requires an imported study.'));
+      body.appendChild(make('p',studyError || (aircraft && aircraft.geometry && aircraft.geometry.error) || 'Aircraft geometry is not available yet. X-Plane reads the loaded ACF automatically. For MSFS, refresh the local configuration study. Protected geometry requires an imported study.'));
       body.appendChild(make('p','Walkaround needs the aircraft outline, datum, ground height and wheel positions before it can place inspection stops.','mc-note'));
       body.appendChild(button('Import aircraft source',()=>importWalkaroundStudy(includeMotion),'mc-secondary'));
       dialogActions([['Done',()=>closeDialog()]]);return;
@@ -2476,7 +2660,7 @@
       if(!globalTools){
         globalTools=make('div',undefined,'mc-global-controls mc-tool-group');globalTools.id=prefix+'global';globalTools.setAttribute('role','group');globalTools.setAttribute('aria-label','Global camera controls');
         globalTools.appendChild(make('span','Global','mc-tool-group-label'));
-        if(editor){const header=$('mc-drag-header');header.parentNode.insertBefore(globalTools,header.nextSibling);}else anchor.parentNode.insertBefore(globalTools,anchor);
+        if(editor){const nav=root.querySelector('.mc-global-nav');nav.parentNode.insertBefore(globalTools,nav.nextSibling);}else anchor.parentNode.insertBefore(globalTools,anchor);
       }
       const status=S.caps.headTracking||{},host=S.working&&S.working.settings.host||{},enabled=host.globalHeadTrackingEnabled===true;
       const head=ensure('head','Head tracking',()=>trackingPreference(null,S.working.settings.host.globalHeadTrackingEnabled===true?'off':'on'));
@@ -2638,7 +2822,7 @@
         let airportGroup=null;
         groups.forEach(g => {
           if(g.airportIcao&&!airportGroup){airportGroup=make('div',undefined,'mc-dock-airport mc-category-grid');airportGroup.appendChild(make('span',g.airportIcao,'mc-category-group-label'));airportGroup.setAttribute('aria-label','Airport '+g.airportIcao+(temporaryAirport(g.airportIcao)?', temporary':''));if(temporaryAirport(g.airportIcao)){airportGroup.dataset.temporary='true';airportGroup.title='Temporary airport cameras. Save them in the editor to keep them.';}categories.appendChild(airportGroup);}
-          const entry = button(g.name, () => { S.miniCategory = g.id; const preferred=camIn(g.defaultCameraId),first=preferred&&preferred.favorite?preferred:g.cameraIds.map(camIn).find(v=>v&&v.favorite); if(first)activateCamera(first.id); renderDock(); });
+          const entry = button(g.name, () => { S.miniCategory = g.id; const views=miniViews(g),first=views.find(v=>v.id===g.defaultCameraId)||views[0]; if(first)activateCamera(first.id); renderDock(); });
           decorateName(entry, g.name, true, entityIcon(g, true), g.color);
           wireContext(entry, () => categoryActions(catIn(g.id)));
           entry.setAttribute('aria-pressed', String(selectedGroup && g.id === selectedGroup.id));
@@ -2648,9 +2832,16 @@
         categories.appendChild(miniTrafficTab(trafficOpen));
         if (trafficOpen) { const pane = make('div', undefined, 'mc-dock-traffic'); pane.id = 'mc-dock-traffic'; favorites.appendChild(pane); renderMiniTraffic(); }
         else {
-          const starred=selectedGroup?selectedGroup.cameraIds.map(camIn).filter(view=>view&&view.favorite):[];
-          starred.forEach(view => favorites.appendChild(dockViewButton(view, 'category-view:')));
-          if(!starred.length){favorites.appendChild(make('span','No starred cameras in this category. Star cameras in the main panel.','mc-note'));['mc-prev','mc-next'].forEach(id=>$(id).disabled=true);}
+          const visible=miniViews(selectedGroup);
+          visible.forEach(view => favorites.appendChild(dockViewButton(view, 'category-view:')));
+          if(selectedGroup&&selectedGroup.cameraIds.some(id=>camIn(id)&&!camIn(id).favorite)){
+            const expanded=S.miniExpandedGroup===selectedGroup.id;
+            favorites.appendChild(button(expanded?'Starred only':'Show all '+selectedGroup.cameraIds.length,()=>{
+              S.miniExpandedGroup=expanded?null:selectedGroup.id;
+              renderDock();
+            },'mc-secondary'));
+          }
+          if(!visible.length){favorites.appendChild(make('span','No starred cameras in this category.','mc-note'));['mc-prev','mc-next'].forEach(id=>$(id).disabled=true);}
         }
       } else if (IS_MINI && S.miniPicking && P()) {
         P().categories.forEach(g => {
@@ -2891,7 +3082,11 @@
   }
   function render() {
     const d = P();
-    $('mc-profile-label').textContent = d ? (d.aircraftMatch && d.aircraftMatch.displayName ? d.aircraftMatch.displayName : 'No aircraft') + ' - ' + d.name : statusText();
+    $('mc-aircraft-name').textContent=aircraftName()||'No aircraft loaded';
+    $('mc-generate').disabled=!S.snapshot||!aircraftLoaded();
+    $('mc-generate').title=aircraftLoaded()?'Generate a view set for '+aircraftName():'Load an aircraft first';
+    const assigned=d&&d.aircraftMatch&&d.aircraftMatch.displayName;
+    $('mc-profile-label').textContent = d ? (assigned&&!d.name.includes(assigned)?assigned+' · ':'')+d.name : statusText();
     $('mc-profile-picker').title=$('mc-profile-label').textContent;
     setIcon($('mc-profile-picker'), d && d.aircraftMatch && d.aircraftMatch.strategy === 'none' ? 'map-pin' : 'plane');
     renderTree();
@@ -2958,7 +3153,7 @@
     if (!pane) {
       pane = make('section', undefined, 'mc-settings-pane'); pane.id = 'mc-settings-section-cinematic'; pane.setAttribute('aria-labelledby', 'mc-settings-link-cinematic'); pane.hidden = true;
       add(pane, make('h4', 'Cinematic mode', 'mc-settings-heading'), make('p', 'An automatic playlist of views chosen for the flight phase. Turn it on with the Cinematic button or its binding.', 'mc-note'));
-      const link = button('Cinematic mode', () => showSettingsSection('cinematic'), 'mc-secondary'); link.id = 'mc-settings-link-cinematic'; link.setAttribute('aria-controls', pane.id);
+      const link = button('Cinematic mode', () => showSettingsSection('cinematic'), 'mc-secondary','view-cinematic'); link.id = 'mc-settings-link-cinematic'; link.setAttribute('aria-controls', pane.id);
       const nav = $('mc-settings-navigation'), airportLink = $('mc-settings-link-airport'), airportPane = $('mc-settings-section-airport');
       const content = nav.parentNode.querySelector('.mc-settings-content');
       if (airportLink) nav.insertBefore(link, airportLink.nextSibling); else nav.appendChild(link);
@@ -3979,7 +4174,7 @@
       pane = make('section', undefined, 'mc-settings-pane'); pane.id = 'mc-settings-section-gamepad'; pane.setAttribute('aria-labelledby', 'mc-settings-link-gamepad'); pane.hidden = true;
       add(pane, make('h4', 'Gamepad', 'mc-settings-heading'), make('p', 'Fly drone views with a gamepad, like the simulator\'s drone camera: the left stick moves, the right stick turns and looks, the right trigger climbs and the left trigger descends. This works without setup on a connected gamepad. To use other controls, assign a motion below by moving the control you want; once any motion is assigned, only assigned motions are used.', 'mc-note'));
       const layout = make('p', '', 'mc-note mc-gamepad-layout'); layout.id = 'mc-gamepad-layout'; pane.appendChild(layout);
-      const link = button('Gamepad', () => { showSettingsSection('gamepad'); if (!S.controllers) listGamepadControllers(); }, 'mc-secondary'); link.id = 'mc-settings-link-gamepad'; link.setAttribute('aria-controls', pane.id);
+      const link = button('Gamepad', () => { showSettingsSection('gamepad'); if (!S.controllers) listGamepadControllers(); }, 'mc-secondary','view-controls'); link.id = 'mc-settings-link-gamepad'; link.setAttribute('aria-controls', pane.id);
       const nav = $('mc-settings-navigation'), after = $('mc-settings-link-movement'), afterPane = $('mc-settings-section-movement');
       const content = nav.parentNode.querySelector('.mc-settings-content');
       if (after) nav.insertBefore(link, after.nextSibling); else nav.appendChild(link);
@@ -4090,7 +4285,7 @@
     if (!pane) {
       pane = make('section', undefined, 'mc-settings-pane'); pane.id = 'mc-settings-section-spotting'; pane.setAttribute('aria-labelledby', 'mc-settings-link-spotting'); pane.hidden = true;
       add(pane, make('h4', 'Spotting', 'mc-settings-heading'), make('p', 'Follow other aircraft from the Traffic page, the mini panel or the spotting bindings.', 'mc-note'));
-      const link = button('Spotting', () => showSettingsSection('spotting'), 'mc-secondary'); link.id = 'mc-settings-link-spotting'; link.setAttribute('aria-controls', pane.id);
+      const link = button('Spotting', () => showSettingsSection('spotting'), 'mc-secondary','view-spotting'); link.id = 'mc-settings-link-spotting'; link.setAttribute('aria-controls', pane.id);
       const nav = $('mc-settings-navigation'), after = $('mc-settings-link-cinematic') || $('mc-settings-link-airport'), afterPane = $('mc-settings-section-cinematic') || $('mc-settings-section-airport');
       const content = nav.parentNode.querySelector('.mc-settings-content');
       if (after) nav.insertBefore(link, after.nextSibling); else nav.appendChild(link);
@@ -4959,9 +5154,24 @@
     } else {
       const isMatch = P() && a.matchProfileId === P().profileId;
       const other = a.matchProfileId && !isMatch ? S.profiles.filter(p => p.profileId === a.matchProfileId)[0] : null;
-      add(info, make('strong', 'Flying: ' + aircraftName()), make('small', isMatch ? (a.matchReason || 'Matched') + ' - ' + P().name : other ? '"' + other.name + '" is the profile for this aircraft' : 'No camera profile for this aircraft yet'));
+      const count=isMatch?P().cameras.filter(c=>!c.airportIcao).length:0;
+      add(info, make('strong', aircraftName()), make('small', isMatch ? 'Loaded · '+P().name+' · '+count+' cameras · '+(a.matchReason||'Matched') : other ? '"' + other.name + '" is the profile for this aircraft' : 'No camera profile for this aircraft yet'));
+      if(isMatch && a.pilotCalibration) info.appendChild(make('small',a.pilotCalibration));
+      if(isMatch && a.viewCalibration) {
+        info.appendChild(make('small',a.viewCalibration));
+        if(a.viewCalibration.includes(' inferred')) info.appendChild(make('small','Inferred windows use a nearby native view on the same side and deck.'));
+        if(a.viewCalibration.includes(' airframe estimates')) info.appendChild(make('small','Airframe estimates use aircraft dimensions and available drawings. Cabin layouts can vary. You can edit any view.'));
+      }
       add(entry, mark, info);
       const actions = make('div', undefined, 'mc-row-actions');
+      if(isMatch)actions.appendChild(button('View cameras',()=>openEditor('cameras'),'mc-secondary','view-cockpit'));
+      else if(!other)actions.appendChild(button('Generate cameras',cameraPlanner,'mc-secondary','view-orbit'));
+      if(isMatch && a.calibratingViews)actions.appendChild(button('Stop calibration',()=>bridge.send('ReleaseCamera',{}),'mc-secondary'));
+      if(isMatch && a.canRecalibrate)actions.appendChild(button('Recalibrate',async()=>{
+        const ack=await bridge.request('RecalibratePilot',{profileId:P().profileId});
+        if(ack.status!=='Completed')return announce(reasonText(ack.reason),'warn');
+        announce('Checking Pilot and individual views. Your saved edits stay intact.');
+      },'mc-secondary'));
       if (other) actions.appendChild(button('Open', () => openProfile(other.profileId), 'mc-secondary'));
       if (!isMatch && !other) actions.appendChild(button('Create profile for this aircraft', createProfileForAircraft, 'mc-secondary'));
       if (!isMatch && P() && !readOnly()) actions.appendChild(button('Copy to this aircraft', useCurrentForAircraft, 'mc-secondary'));
@@ -4969,20 +5179,23 @@
     }
     card.appendChild(entry);
     const list = $('mc-profiles-list');
+    const query=$('mc-profile-search').value.trim().toLowerCase();
     keepFocus(list, () => {
       empty(list);
-      S.profiles.forEach(profile => {
+      const priority=p=>P()&&p.profileId===P().profileId?0:a&&p.profileId===a.matchProfileId?1:2;
+      S.profiles.slice().sort((x,y)=>priority(x)-priority(y)).forEach(profile => {
         const isCurrent = P() && profile.profileId === P().profileId;
+        if(query&&![isCurrent?P().name:profile.name,profile.displayName,profile.modelKey,profile.airlinerType].join(' ').toLowerCase().includes(query))return;
         const row = make('div', undefined, 'mc-profile-entry');
         row.setAttribute('data-current', String(Boolean(isCurrent)));
         const pm = make('span', undefined, 'mc-profile-icon');
-        pm.appendChild(icon(profile.matchStrategy === 'none' ? 'folder' : 'plane'));
+        pm.appendChild(icon(profile.matchStrategy === 'none' ? 'folder-open' : 'plane'));
         const text = make('div', undefined, 'mc-profile-text');
         const title = make('strong', isCurrent ? P().name : profile.name);
         if (a && a.matchProfileId === profile.profileId) title.appendChild(make('span', 'This aircraft', 'mc-pill mc-accent'));
         if (profile.readOnly) title.appendChild(make('span', 'Read-only', 'mc-pill'));
         const count = isCurrent ? P().cameras.filter(c=>!c.airportIcao).length : profile.cameraCount;
-        add(text, title, make('small', (profile.matchStrategy==='none'?'No aircraft assigned':'Aircraft: '+(profile.displayName || 'Unassigned')) + ' - ' + count + ' cameras' + (isCurrent && aircraftProfileDirty() ? ' - unsaved changes' : '')));
+        add(text, title, make('small', (profile.matchStrategy==='none'?(profile.airlinerType?'Airliner · '+profile.airlinerType:'No aircraft assigned'):'Aircraft: '+(profile.displayName || 'Unassigned')) + ' - ' + count + ' cameras' + (isCurrent && aircraftProfileDirty() ? ' - unsaved changes' : '')));
         add(row, pm, text);
         const actions = make('div', undefined, 'mc-row-actions');
         if (isCurrent) {
@@ -5011,6 +5224,7 @@
         row.appendChild(actions);
         list.appendChild(row);
       });
+      if(!list.children.length&&query)list.appendChild(make('p','No profiles match this search.','mc-note'));
     });
     updateSavedState();
   }
@@ -5513,7 +5727,7 @@
       [['appearance','Appearance'],['movement','Movement'],['tracking','Tracking'],['airport','Airport defaults'],['updates','Saving & updates']].forEach(([key,label])=>{
         const pane=make('section',undefined,'mc-settings-pane');pane.id='mc-settings-section-'+key;pane.setAttribute('aria-labelledby','mc-settings-link-'+key);
         add(pane,make('h4',label,'mc-settings-heading'),make('p',descriptions[key],'mc-note'));
-        const link=button(label,()=>showSettingsSection(key),'mc-secondary');link.id='mc-settings-link-'+key;link.setAttribute('aria-controls',pane.id);nav.appendChild(link);content.appendChild(pane);
+        const link=button(label,()=>showSettingsSection(key),'mc-secondary',{appearance:'panel-top-open',movement:'mouse',tracking:'crosshair',airport:'map-pin',updates:'download'}[key]);link.id='mc-settings-link-'+key;link.setAttribute('aria-controls',pane.id);nav.appendChild(link);content.appendChild(pane);
       });
       const move=(id,key)=>{const node=$(id);if(node){const row=node.closest('.mc-inline-field,.mc-switch-row,.mc-profile-actions')||node;$('mc-settings-section-'+key).appendChild(row);}};
       ['shortcuts','contrast','theme','reduced-motion','remember','mini-enabled','mini-hover','name-display'].forEach(id=>move('mc-setting-'+id,'appearance'));
@@ -5534,6 +5748,36 @@
       showSettingsSection('appearance');
     }
     const updates=$('mc-update-settings'),target=$('mc-settings-section-updates');if(updates&&updates.parentNode!==target)target.insertBefore(updates,target.children[2]||null);
+  }
+  function findSettings(){
+    const input=$('mc-setting-search'),results=empty($('mc-setting-results'));
+    const query=input.value.trim().toLowerCase();
+    results.hidden=!query;
+    if(!query)return;
+    $$('.mc-settings-pane').forEach(pane=>{
+      const link=$(pane.getAttribute('aria-labelledby'));
+      if(!link||link.hidden)return;
+      const rows=$$('.mc-inline-field,.mc-switch-row,.mc-autozoom-field',pane);
+      const hits=rows.filter(row=>!row.hidden&&row.textContent.toLowerCase().includes(query));
+      if(!hits.length&&!pane.textContent.toLowerCase().includes(query))return;
+      const entries=hits.length?hits:[pane];
+      entries.forEach(row=>{
+        const caption=row===pane?link.textContent:row.querySelector('.mc-switch-copy>span,span')||row;
+        const name=typeof caption==='string'?caption:caption.textContent.trim().slice(0,68);
+        const jump=button(name,()=>{
+          input.value='';results.hidden=true;
+          link.click();
+          for(let node=row.parentElement;node&&node!==pane;node=node.parentElement)
+            if(node.tagName==='DETAILS')node.open=true;
+          const control=row.querySelector('input:not([disabled]),select:not([disabled]),button:not([disabled])');
+          if(control)control.focus();
+          row.scrollIntoView({block:'center'});
+        },'mc-secondary','chevron-right');
+        if(row!==pane)jump.appendChild(make('small',link.textContent));
+        results.appendChild(jump);
+      });
+    });
+    if(!results.children.length)results.appendChild(make('p','No matching settings.','mc-note'));
   }
   function showSettingsSection(key) {
     const page=$('mc-page-settings');
@@ -5858,6 +6102,21 @@
 
     $$('[data-page][role="tab"]').forEach(control => control.addEventListener('click', () => setPage(control.getAttribute('data-page'))));
     $$('[data-tab]').forEach(control => control.addEventListener('click', () => setTab(control.getAttribute('data-tab'))));
+    $$('.mc-global-nav,.mc-section-tabs').forEach(nav=>nav.addEventListener('keydown',event=>{
+      const tabs=$$('[role=tab]',nav).filter(t=>!t.disabled&&!t.hidden);
+      const at=tabs.indexOf(event.target);
+      if(at<0||!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
+      event.preventDefault();
+      const next=event.key==='Home'?0:event.key==='End'?tabs.length-1:(at+(event.key==='ArrowLeft'?-1:1)+tabs.length)%tabs.length;
+      tabs[next].focus();tabs[next].click();
+    }));
+    $('mc-profile-search').addEventListener('input',renderProfiles);
+    $('mc-setting-search').addEventListener('input',findSettings);
+    $('mc-setting-search').addEventListener('keydown',event=>{
+      if(event.key==='Enter'&&$('mc-setting-results').querySelector('button')){
+        event.preventDefault();$('mc-setting-results').querySelector('button').click();
+      }
+    });
     $$('[data-precision]').forEach(control => control.addEventListener('click', () => setPrecision(control.getAttribute('data-precision'), true)));
     $('mc-launch').addEventListener('click', () => openEditor());
     $('mc-expand').addEventListener('click', () => { if (IS_MINI) requestMainEditor(); else openEditor('cameras'); });
@@ -5880,6 +6139,11 @@
     $('mc-profile-picker').addEventListener('click', () => setPage('profiles'));
     $('mc-browser-toggle').addEventListener('click', () => { const open = root.dataset.browserOpen !== 'true'; root.dataset.browserOpen = String(open); $('mc-browser-toggle').setAttribute('aria-expanded', String(open)); });
     $('mc-search').addEventListener('input', renderTree);
+    $('mc-generate').addEventListener('click',cameraPlanner);
+    $$('.mc-library-filter button').forEach(b=>b.addEventListener('click',()=>{
+      S.libraryFilter=b.dataset.libraryFilter;
+      renderTree();
+    }));
     $('mc-toggle-bindings').addEventListener('click', () => {
       const groups=$$('.mc-binding-section',$('mc-bindings-list'));
       const expand = !groups.length || !groups.every(g=>g.open);
@@ -5890,6 +6154,7 @@
     $('mc-toggle-categories').addEventListener('click', () => {
       const groups = P() ? P().categories.filter(g => g.cameraIds.length) : [];
       const expand = !groups.every(g => S.expanded[g.id]);
+      S.libraryFilter='all';
       $('mc-search').value = '';
       groups.forEach(g => { S.expanded[g.id] = expand; });
       renderTree();

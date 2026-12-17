@@ -40,6 +40,8 @@ New-Item -ItemType Directory -Force $obj | Out-Null
 New-Item -ItemType Directory -Force (Join-Path $out 'generated') | Out-Null
 Set-Content -Encoding ascii (Join-Path $out 'generated\fscs_version.h') "#pragma once`n#define FSCS_VERSION `"$version`"`n"
 
+& node (Join-Path $root 'tools/bundle-airliners.cjs') MSFS (Join-Path $out 'generated/fscs_airliners.hpp')
+if ($LASTEXITCODE -ne 0) { throw 'Airliner library generation failed. Use Node 22.2 or newer.' }
 $sources = @(
     Get-ChildItem (Join-Path $root 'src\CameraCore\src') -Filter *.cpp
     Get-ChildItem (Join-Path $root 'src\Profiles\src') -Filter *.cpp

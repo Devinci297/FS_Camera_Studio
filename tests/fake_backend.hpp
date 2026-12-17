@@ -24,6 +24,15 @@ public:
     std::vector<std::string> calls;  // "acquire", "release", "submit", "flag:interaction:on", "get", ...
     std::vector<SdkPose> submitted;
     std::optional<core::Vec3> actualWorldPosition;
+    std::optional<core::Vec3> nativePilot;
+    std::vector<std::string> presetNames;
+    std::optional<SdkPose> presetBody, presetEye;
+    std::vector<std::string> nativePresets() override { return presetNames; }
+    std::optional<SdkPose> readPreset(Referential ref) override { return ref==Referential::SimObject ? presetBody : presetEye; }
+    std::optional<core::Vec3> xpEye;
+    int pilotReads = 0;
+    std::optional<core::Vec3> nativePilotOrigin() override { ++pilotReads; return nativePilot; }
+    void setAircraftEyepoint(const core::Vec3& eye) override { xpEye=eye; }
     std::optional<core::Vec3> worldCameraPosition() override { return actualWorldPosition; }
     std::vector<Referential> readFrames;
     std::deque<BackendEvent> inbox;
@@ -130,7 +139,7 @@ public:
     std::vector<std::function<void()>> queue;
     int writes = 0;
     std::map<std::string, std::string> preparedExports;
-    void prepareProfileExports(std::map<std::string, std::string> files) override { preparedExports = std::move(files); }
+    void prepareProfileExports(std::map<std::string, std::string> exports) override { preparedExports = std::move(exports); }
     // X-Camera files offered by Profiles > Import (only X-Plane's storage has any).
     std::vector<profiles::xcamera::File> xcameraFiles;
     std::map<std::string, profiles::xcamera::Source> xcameraSources;

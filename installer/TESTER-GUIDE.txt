@@ -1,5 +1,17 @@
-FS CAMERA STUDIO - VERSION 0.6.0
-Microsoft Flight Simulator 2024 and X-Plane 12 | Windows 11 x64
+FS CAMERA STUDIO / XP CAMERA STUDIO 0.7.0
+Microsoft Flight Simulator 2024 and X-Plane 12.4.4 or newer | Windows x64
+
+NEW IN 0.7.0
+The editor opens a matching profile automatically. Start with Profiles to
+check the match, then select View cameras. Auto cameras creates extra views.
+The library includes 188 shared airliner types, 48 MSFS and 24 XP presets.
+Save edits with Ctrl+S. The installer leaves your saved profiles in place.
+
+For first calibration in MSFS, park, set the parking brake, stay unpaused,
+release Camera Studio control and choose the default Pilot view. The camera
+may briefly cycle through native views. Use Profiles > Stop calibration to
+interrupt it. X-Plane uses aircraft geometry without switching your views.
+Airframe estimates can vary with the aircraft model and cabin layout.
 
 INSTALL
 1. Close Microsoft Flight Simulator 2024 (and X-Plane, if you install for it).
@@ -29,7 +41,7 @@ INSTALL FOR X-PLANE 12 (XP CAMERA STUDIO)
    after X-Plane closes. Keys take effect on the next launch. Other commands
    and controller buttons use X-Plane Settings > Keyboard or Joystick.
 5. Profiles are saved in X-Plane 12\Output\preferences\XPCameraStudio and are
-   kept on upgrade and uninstall. Profiles > Import also converts X-Camera
+   kept on upgrade and uninstall. Profiles > Import also converts third-party
    camera files for the loaded aircraft.
 Log lines start with "XP Camera Studio:" in X-Plane 12\Log.txt; include them
 when you report an X-Plane problem.
@@ -192,14 +204,14 @@ NEW IN VERSION 0.5.0
 - One setup for both simulators: choose MSFS 2024, X-Plane 12 or both.
 - In X-Plane every action is an xpcs/ command; the Bindings tab lists them with
   Copy. Airports come from X-Plane's apt.dat scenery, traffic from X-Plane's
-  TCAS targets, and Profiles > Import converts X-Camera camera files.
+  TCAS targets, and Profiles > Import converts third-party camera files.
 - MSFS: messages and update hints name the simulator in use. No other MSFS
   behavior changes; 0.5.0 reads and writes the same schema 4 profiles as 0.4.0.
 
 Please check in 0.5.0 (X-Plane): setup finds your X-Plane 12 folder; the editor
 and mini panel open; cockpit and exterior views; airport cameras at your home
 airport; spotting AI or multiplayer traffic; assigning xpcs/ commands to keys;
-X-Camera import if you use X-Camera; uninstall leaves other plugins alone.
+third-party import if you use third-party; uninstall leaves other plugins alone.
 
 NEW IN VERSION 0.4.0
 - Camera feel: per-camera Follow horizon slider (0 follows bank, 1 stays level),

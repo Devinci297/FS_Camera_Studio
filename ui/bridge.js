@@ -86,23 +86,32 @@
 
   /* ------------- Transports ------------- */
   /** The only place that knows about the MSFS CommBus. */
+  const msfsPanel = !!root.location && root.location.protocol === 'coui:';
   class CommBusTransport {
     constructor() { this.listener = null; this.handlers = []; this.isOpen = false; this.closing = false; }
-    static available() { return typeof root.RegisterCommBusListener === 'function'; }
+    static available() { return msfsPanel || typeof root.RegisterCommBusListener === 'function'; }
     start(onOpen) {
       // A view being detached must not call the native CommBus (see app.js blur/pagehide note).
       const close = () => { this.closing = true; this.isOpen = false; };
       if (typeof root.addEventListener === 'function') ['pagehide', 'beforeunload', 'unload'].forEach(name => root.addEventListener(name, close, true));
-      try {
-        this.listener = root.RegisterCommBusListener(() => {
-          if (this.closing) return;
-          this.isOpen = true;
-          if (onOpen) onOpen();
-        });
-        this.listener.on('FSCS_HOST_TO_UI', data => { const frame = typeof data === 'string' ? data : clone(data); setTimeout(() => this.handlers.forEach(cb => cb(frame)), 0); });
-      } catch (error) {
-        console.error('CommBus listener could not be created', error);
-      }
+      const connect = () => {
+        if (this.closing) return;
+        if (typeof root.RegisterCommBusListener !== 'function') {
+          setTimeout(connect, HELLO_RETRY_MS);
+          return;
+        }
+        try {
+          this.listener = root.RegisterCommBusListener(() => {
+            if (this.closing) return;
+            this.isOpen = true;
+            if (onOpen) onOpen();
+          });
+          this.listener.on('FSCS_HOST_TO_UI', data => { const frame = typeof data === 'string' ? data : clone(data); setTimeout(() => this.handlers.forEach(cb => cb(frame)), 0); });
+        } catch (error) {
+          console.error('CommBus listener could not be created', error);
+        }
+      };
+      connect();
     }
     send(frame) {
       if (!this.listener || !this.isOpen || this.closing) return false;
@@ -116,7 +125,7 @@
    *  this script runs, so it is looked up on every send; Hello simply retries until it does. */
   class XPlaneTransport {
     constructor() { this.handlers = []; this.closing = false; }
-    static available() { return /[?&]host=xplane\b/.test((root.location && root.location.search) || ''); }
+    static available() { return !msfsPanel && /[?&]host=xplane\b/.test((root.location && root.location.search) || ''); }
     start(onOpen) {
       const close = () => { this.closing = true; };
       if (typeof root.addEventListener === 'function') ['pagehide', 'beforeunload', 'unload'].forEach(name => root.addEventListener(name, close, true));
@@ -518,7 +527,7 @@
     const map = new Map();
     const remap = id => { if (!id) return id; if (!map.has(id)) map.set(id, M.uuid()); return map.get(id); };
     profile.profileId = M.uuid();
-    profile.categories.forEach(c => { c.id = remap(c.id); c.cameraIds = c.cameraIds.map(remap); });
+    profile.categories.forEach(c => { c.id = remap(c.id); c.cameraIds = c.cameraIds.map(remap); if(c.defaultCameraId)c.defaultCameraId=remap(c.defaultCameraId); });
     profile.cameras.forEach(c => { c.id = remap(c.id); c.categoryId = remap(c.categoryId); });
     profile.defaultCameraId = remap(profile.defaultCameraId);
     return profile;
@@ -639,7 +648,7 @@
     const m = {
       bootId: 'demo-' + randomHex(8), epoch: 1, seq: 0, frameSeq: 0,
       session: 'Ready',
-      aircraft: { title: C172.title, modelKey: C172.modelKey },
+      aircraft: { title: C172.title, modelKey: C172.modelKey, geometry:{spanMeters:11,radiusMeters:5.65,eyeRightMeters:-.24} },
       ownership: { state: 'Observing', gameControlled: true, reason: null },
       forcedBlock: null, forcedSpotting: false, qualified: true, captureQualified: false, simVersion: '1.8.16.0', qualification: null,
       active: { profileId: null, cameraId: null, peeking: false, transitioning: false, fromDraft: false },
@@ -701,12 +710,14 @@
     }
     function matchFor(aircraft) {
       if (!aircraft || !aircraft.modelKey) return { matchProfileId: null, matchReason: null };
-      const list = Array.from(repo.profiles.values()).map(e => e.committed).filter(p => p.aircraftMatch && p.aircraftMatch.strategy !== 'none' && p.aircraftMatch.modelKey === aircraft.modelKey);
+      let list = Array.from(repo.profiles.values()).map(e => e.committed).filter(p => p.aircraftMatch && p.aircraftMatch.strategy !== 'none' && p.aircraftMatch.modelKey === aircraft.modelKey);
+      const exact=list.filter(p=>p.aircraftMatch.variantKey&&p.aircraftMatch.variantKey===aircraft.variantKey);
+      list=exact.length?exact:list.filter(p=>!p.aircraftMatch.variantKey);
       const preferred = list.find(p => m.working && p.profileId === m.working.profile.profileId) || list.find(p => p.aircraftMatch.confirmed) || list[0];
       if (!preferred) return { matchProfileId: null, matchReason: null };
       return { matchProfileId: preferred.profileId, matchReason: preferred.aircraftMatch.strategy === 'userConfirmedModelVariant' ? 'You linked this profile to this aircraft' : 'Matched by aircraft package' };
     }
-    const aircraftPayload = () => Object.assign({ title: m.aircraft ? m.aircraft.title : null, modelKey: m.aircraft ? m.aircraft.modelKey : null }, matchFor(m.aircraft));
+    const aircraftPayload = () => Object.assign({ title:null, modelKey:null }, m.aircraft, matchFor(m.aircraft));
     function capabilities() {
       const allow = Boolean(m.working.settings.host.allowUnqualifiedAdapter);
       // Spotting needs no camera profile: a profile-only block (forcedSpotting) leaves spotting available.
@@ -1490,9 +1501,13 @@
           if (from==='working') base = clone(m.working.profile);
           else if (from==='profile') {if(!repo.profiles.has(sourceId))return ack(env,'Rejected','unknownProfile');base=clone(repo.profiles.get(sourceId).committed);}
           else base = makeProfile({ name: 'New', defaultName: 'Pilot view', aircraftMatch: { strategy: 'none', modelKey: null, variantKey: null, displayName: null, confirmed: false }, categories: [{ name: 'Cockpit', cameras: [['Pilot view', 1, { x: 0, y: 0, z: 0 }, { favorite: true, temporaryLookPolicy: 'resetOnRecall' }]] }] });
+          if(from==='generated'){
+            if(!payload.forAircraft || !payload.expectedAircraftModelKey || payload.expectedVariantKey!==(m.aircraft.variantKey||''))return ack(env,'Rejected','The aircraft changed. Generate views again.');
+            Object.assign(base,clone({categories:payload.categories,cameras:payload.cameras,defaultCameraId:payload.defaultCameraId}));
+          }
           remapIds(base);
           base.name = String(payload.name || 'New profile').slice(0, 60);
-          if (payload.forAircraft && m.aircraft && m.aircraft.modelKey) base.aircraftMatch = { strategy: 'aircraftPath', modelKey: m.aircraft.modelKey, variantKey: null, displayName: m.aircraft.title, confirmed: false };
+          if (payload.forAircraft && m.aircraft && m.aircraft.modelKey) base.aircraftMatch = { strategy: 'aircraftPath', modelKey: m.aircraft.modelKey, variantKey: from==='generated'&&m.aircraft.variantKey||null, displayName: m.aircraft.title, confirmed: false };
           const problem = validateProfile(base);
           if (problem) return ack(env, 'Rejected', problem);
           if (m.ownership.state === 'Active' || m.ownership.state === 'Acquiring') release(null, 'profileChanged');
@@ -1721,8 +1736,8 @@
         event('CapabilitiesChanged', capabilities());
       },
       setQualified(on) { m.qualified = Boolean(on); event('CapabilitiesChanged', capabilities()); },
-      loadAircraft(title, modelKey) {
-        m.aircraft = (title || modelKey) ? { title: title || null, modelKey: modelKey || null } : null;
+      loadAircraft(title, modelKey, variantKey) {
+        m.aircraft = (title || modelKey) ? { title: title || null, modelKey: modelKey || null, variantKey: variantKey || null } : null;
         if (m.ownership.state !== 'Observing') release(null, 'aircraftChanged');
         const match = matchFor(m.aircraft);
         if (match.matchProfileId && match.matchProfileId !== m.working.profile.profileId && !dirty().profile) {

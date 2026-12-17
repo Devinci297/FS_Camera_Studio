@@ -16,10 +16,19 @@
     const t=((c[0]-a[0])*vy-(c[1]-a[1])*vx)/den,u=((c[0]-a[0])*uy-(c[1]-a[1])*ux)/den;
     return t>=-1e-8&&t<=1+1e-8&&u>=-1e-8&&u<=1+1e-8?Math.max(0,Math.min(1,t)):null;
   }
+  function expandedHull(polygon, clearance) {
+    const corners = [];
+    for (const point of polygon) {
+      for (const x of [-clearance, clearance]) {
+        for (const y of [-clearance, clearance]) corners.push([point[0] + x, point[1] + y]);
+      }
+    }
+    return hull(corners);
+  }
   function envelope(polygons,clearance){
     // Minkowski sum with a clearance square, then union. This preserves the
     // recesses ahead of/behind wings where the pilot inspects fuselage and gear.
-    const expanded=polygons.map(poly=>hull(poly.flatMap(p=>[[-1,-1],[-1,1],[1,-1],[1,1]].map(s=>[p[0]+s[0]*clearance,p[1]+s[1]*clearance]))));
+    const expanded=polygons.map(poly=>expandedHull(poly,clearance));
     const edges=[],key=p=>p.map(v=>Math.round(v*1e6)).join(',');
     expanded.forEach((poly,index)=>poly.forEach((a,i)=>{
       const b=poly[(i+1)%poly.length],ts=[0,1];
@@ -45,11 +54,12 @@
   }
   function lookup(aircraft,catalog){
     if(!aircraft||!aircraft.modelKey)return null;
-    if(aircraft.geometry?.acfProperties){
-      const study=globalThis.FSCAircraftStudy.fromAcf(aircraft.geometry.acfProperties);
-      return {...study,modelKey:aircraft.modelKey,variantKey:aircraft.variantKey||'',fingerprint:'acf-v1'};
+    if(aircraft.geometry && aircraft.geometry.acfProperties){
+      const study=root.FSCAircraftStudy.fromAcf(aircraft.geometry.acfProperties);
+      return Object.assign({},study,{modelKey:aircraft.modelKey,variantKey:aircraft.variantKey||'',fingerprint:'acf-v1'});
     }
-    return (catalog||{})[aircraft.modelKey.toLowerCase()+'|'+(aircraft.variantKey||'').toLowerCase()]||null;
+    const match=(catalog||{})[aircraft.modelKey.toLowerCase()+'|'+(aircraft.variantKey||'').toLowerCase()];
+    return match&&!match.cameraOnly?match:null;
   }
   function generate(study,{clearance=2,eyeHeight=1.7}={}){
     if(!study||study.version!==1||!Array.isArray(study.polygons)||!study.polygons.length||!Array.isArray(study.landmarks))throw Error('Study the loaded aircraft before generating an inspection.');
@@ -82,7 +92,7 @@
           if(!Number.isFinite(obstacle.maxDown)||!Array.isArray(obstacle.polygon)||obstacle.polygon.length<3||!obstacle.polygon.every(finite))throw Error('Invalid aircraft obstacle.');
           const highestHead=Math.min(z(p),z(entry))-.25;
           if(obstacle.maxDown<highestHead)continue;
-          const expanded=hull(obstacle.polygon.flatMap(v=>[[-1,-1],[-1,1],[1,-1],[1,1]].map(q=>[v[0]+q[0]*(clearance+.25),v[1]+q[1]*(clearance+.25)])));
+          const expanded=expandedHull(obstacle.polygon,clearance+.25);
           expanded.forEach((a,i)=>{const t=intersection(p,end,a,expanded[(i+1)%expanded.length]);if(t!==null)stand=Math.max(stand,t*3000);});
         }
         if(stand<outer-.05)exit=[p[0]+unit[0]*stand,p[1]+unit[1]*stand];

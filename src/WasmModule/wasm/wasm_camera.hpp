@@ -26,6 +26,9 @@ public:
     bool setFlag(CameraFlag flag, bool enabled) override;
     bool requestCameraData(Referential ref) override;
     std::optional<core::Vec3> worldCameraPosition() override;
+    std::optional<core::Vec3> nativePilotOrigin() override;
+    std::vector<std::string> nativePresets() override;
+    std::optional<SdkPose> readPreset(Referential ref) override;
     bool enumerateDefinitions() override;
     bool setUsingDefinition(const std::string& name) override;
     std::optional<bool> headTracking() override;

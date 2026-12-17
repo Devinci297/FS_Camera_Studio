@@ -135,6 +135,8 @@ std::string Coordinator::blockReason() const {
     if (!profile_) return "No camera profile is open for this aircraft.";
     if (profile_->modelKey != aircraft_.modelKey) return "The open profile belongs to another aircraft.";
     if (profile_->readOnly) return "This profile needs a newer version of Camera Studio.";
+    if (profile_->pilotRelative && !pilotOffset_)
+        return "Return to the simulator's forward Pilot view briefly to align this aircraft.";
     return spottingBlockReason();
 }
 
@@ -295,6 +297,11 @@ void Coordinator::emitFullState() {
 
 void Coordinator::setProfile(std::optional<profiles::ProfileSnapshot> snapshot, double now) {
     const bool same = profile_ && snapshot && profile_->profileId == snapshot->profileId;
+    if (!same) {
+        stopSweep(now);
+        pilotOffset_.reset();
+        viewFits_.clear();
+    }
     if (!same) { stopWalkaround(); rememberedLooks_.clear(); lookOwner_.clear(); }
     const auto previousCamera = activeEntry() ? std::optional<CameraEntry>(*activeEntry()) : std::nullopt;
     profile_ = std::move(snapshot);
@@ -328,7 +335,7 @@ void Coordinator::setProfile(std::optional<profiles::ProfileSnapshot> snapshot, 
             const auto base = engine_.basePose();
             const auto effectivePose = effectiveAirportPose(*cam);
             const double delta = base ? (base->positionFRD - effectivePose.positionFRD).length() +
-                                            core::angleBetween(base->orientation, cam->pose.orientation) +
+                                            core::angleBetween(base->orientation, effectivePose.orientation) +
                                             std::abs(base->fovRad - cam->pose.fovRad)
                                       : 1.0;
             if (cam->mode == profiles::CameraMode::Orbit || cam->mode == profiles::CameraMode::Flyby) {
@@ -515,7 +522,7 @@ json Coordinator::handle(const protocol::Command& c, double now) {
         const auto s = engine_.sample();
         if (!s.valid) return ack(c, AckStatus::Rejected, "The current view is outside the allowed range.");
         if (cam->mode == profiles::CameraMode::Free) return bakeFreeCamera(c, *cam, s.pose, now);
-        json payload = poseJson(s.pose);
+        json payload = poseJson(editablePose(cam,s.pose));
         payload["cameraId"] = cam->id;
         engine_.recenterLook();
         engine_.place(s.pose);
@@ -533,7 +540,7 @@ json Coordinator::handle(const protocol::Command& c, double now) {
             const CameraEntry* cam = activeEntry();
             auto shown = s.pose;
             if (cam && cam->mode == profiles::CameraMode::Free) shown.positionFRD += freeOffset_;  // about the drone's anchor
-            json payload = poseJson(shown);
+            json payload = poseJson(editablePose(target,shown));
             payload.update({{"ok", s.valid}, {"frame", referentialName(cam ? referentialFor(*cam) : Referential::Eyepoint)},
                             {"qualified", true}, {"source", "addonCamera"},
                             {"message", "Captured the view Camera Studio is showing."}});
@@ -584,6 +591,7 @@ json Coordinator::handle(const protocol::Command& c, double now) {
 }
 
 std::string Coordinator::activate(const std::string& cameraId, double now, bool fromPeek) {
+    if (sweeping_) stopSweep(now);
     if (!fromPeek) peek_.reset();
     if (!profile_) return "No camera profile is open.";
     const CameraEntry* cam = profile_->camera(cameraId);
@@ -640,6 +648,22 @@ void Coordinator::requestRead(ReadPurpose p, Referential ref, double now, double
     }
     read_ = p;
     readDeadline_ = now + timeout;
+}
+
+bool Coordinator::startSweep(double now) {
+    if (!canSweep(now) || state_!=Ownership::Observing || !canActivate() || sdk_!=SdkAvailability::NotAcquired) return false;
+    pendingCameraId_.clear();
+    sweeping_=true;
+    beginAcquire(now);
+    if (state_!=Ownership::Acquiring) sweeping_=false;
+    return sweeping_;
+}
+
+void Coordinator::stopSweep(double now) {
+    if (!sweeping_) return;
+    sweeping_=false;
+    if (state_==Ownership::Acquiring || state_==Ownership::Active || state_==Ownership::SimulatorSuspended)
+        release("Returning to Pilot after view calibration",now);
 }
 
 void Coordinator::beginAcquire(double now) {
@@ -749,6 +773,7 @@ void Coordinator::onAcquired(double now) {
     lastSubmitted_.reset();
     engine_.reset(); effects_.reset(); motionReceivedAt_ = -1;
     setState(Ownership::Active, "Camera active");
+    if (sweeping_) return; // no engine pose or input is submitted during calibration
     if (!seedName_.empty()) {
         activeCameraId_.clear();
         backend_.setUsingDefinition(seedName_);
@@ -820,6 +845,7 @@ std::string Coordinator::nextCategory(double now) {
 }
 
 void Coordinator::release(const std::string& reason, double now) {
+    sweeping_=false;
     if (!spotActivating_) endSpot("Camera control was released.", false, true);
     cancelBinoculars();
     glance_.reset(); glanceReturn_.reset();  // never return from a glance after a release
@@ -874,6 +900,9 @@ void Coordinator::fault(const std::string& code, const std::string& message, dou
 }
 
 void Coordinator::invalidateSession(const std::string& reason, double now) {
+    sweeping_=false;
+    viewFits_.clear();
+    pilotOffset_.reset();
     inspectionTelemetryAt_ = -100;
     ++epoch_;
     airportAutoZoomFov_.reset(); targetAt_ = -100;
@@ -888,6 +917,8 @@ void Coordinator::invalidateSession(const std::string& reason, double now) {
 
 // Sim session lost (simulator quit or module shutting down): nothing to release; start over in Observing.
 void Coordinator::resetSession(const std::string& reason, double now) {
+    sweeping_=false;
+    viewFits_.clear();
     inspectionTelemetryAt_ = -100;
     stopWalkaround(); motionPaused_ = false;
     rememberedLooks_.clear(); lookOwner_.clear(); targetAt_=-100; airportAutoZoomFov_.reset();
@@ -990,6 +1021,9 @@ void Coordinator::onBackendEvent(const BackendEvent& ev, double now) {
             } else if constexpr (std::is_same_v<T, backend_event::TrafficTarget>) {
                 traffic_.updateTarget(e, now);
             } else if constexpr (std::is_same_v<T, backend_event::Connected>) {
+                sweeping_=false;
+                viewFits_.clear();
+                pilotOffset_.reset();
                 simConnected_ = true;
                 simVersion_ = e.simVersion;
                 backoff_ = 1.0;
@@ -1013,7 +1047,13 @@ void Coordinator::onBackendEvent(const BackendEvent& ev, double now) {
             } else if constexpr (std::is_same_v<T, backend_event::CameraStatus>) {
                 onStatus(e, now);
             } else if constexpr (std::is_same_v<T, backend_event::CameraData>) {
-                onCameraData(e, now);
+                auto data = e;
+                if (profile_ && pilotOffset_ && data.pose.referential == Referential::Eyepoint) {
+                    data.pose.x -= pilotOffset_->x;
+                    data.pose.y -= pilotOffset_->y;
+                    data.pose.z -= pilotOffset_->z;
+                }
+                onCameraData(data, now);
             } else if constexpr (std::is_same_v<T, backend_event::DefinitionList>) {
                 emit_("DefinitionsListed", {{"names", e.names}});
             } else if constexpr (std::is_same_v<T, backend_event::AircraftLoaded>) {
@@ -1164,7 +1204,7 @@ void Coordinator::onCameraData(const backend_event::CameraData& d, double) {
     const ReadPurpose purpose = read_;
     if (purpose == ReadPurpose::None) return;  // unsolicited; reads are serialised so nothing to match
     read_ = ReadPurpose::None;
-    core::CameraPose pose = fromSdk(d.pose, qual_.contract);
+    core::CameraPose pose = fromCameraRead(d.pose,qual_);
     const auto* target=purpose==ReadPurpose::PreAcquire && profile_ ? profile_->camera(pendingCameraId_) :
         purpose==ReadPurpose::Capture && profile_ ? profile_->camera(readCameraId_) : activeEntry();
     if(d.pose.referential==Referential::World && target && (target->mode==profiles::CameraMode::Airport || target->mode==profiles::CameraMode::Free)){
@@ -1185,7 +1225,7 @@ void Coordinator::onCameraData(const backend_event::CameraData& d, double) {
             break;
         case ReadPurpose::Capture:
         case ReadPurpose::Seed: {
-            json payload = poseJson(pose);
+            json payload = poseJson(editablePose(target,pose));
             const bool adapterOk = qual_.adapterQualified;
             const bool captureOk = purpose == ReadPurpose::Seed || qual_.captureQualified;
             payload.update({{"ok", finite},
@@ -1221,8 +1261,18 @@ bool Coordinator::submitReady() const {
     return state_ == Ownership::Active && simConnected_ && sdk_ == SdkAvailability::Acquired && !gameControlled_ && seedName_.empty();
 }
 
+core::CameraPose Coordinator::editablePose(const CameraEntry* cam,core::CameraPose shown) const {
+    if (cam && cam->mode==profiles::CameraMode::AircraftCockpit) {
+        if (auto it=viewFits_.find(cam->id);it!=viewFits_.end()) return it->second.apply(shown,true);
+    }
+    return shown;
+}
+
 core::CameraPose Coordinator::effectiveAirportPose(const CameraEntry& cam) const {
     auto pose=cam.pose;
+    if (cam.mode==profiles::CameraMode::AircraftCockpit) {
+        if (auto it=viewFits_.find(cam.id);it!=viewFits_.end()) return it->second.apply(pose);
+    }
     if (cam.mode != profiles::CameraMode::Airport || cam.airportHeightCategory.empty()) return pose;
     const auto height=settings_.airportCategoryHeights.find(cam.airportHeightCategory);
     if (height == settings_.airportCategoryHeights.end()) return pose;
@@ -1465,6 +1515,14 @@ void Coordinator::submit(bool refreshTrackingPosition) {
     if ((cam->mode==profiles::CameraMode::Airport || spotAims(*cam)) && airportAutoZoomFov_) sdk.fovRad=*airportAutoZoomFov_;
     if (spotAims(*cam)) applySpotAdjustments(sdk);
     sdk.fovRad = binocularsFov(sdk.fovRad, spot_ ? sdk.fovRad : s.pose.fovRad);
+    if (profile_ && sdk.referential == Referential::Eyepoint) {
+        if (profile_->pilotRelative && !pilotOffset_) return;
+        if (pilotOffset_) {
+            sdk.x += pilotOffset_->x;
+            sdk.y += pilotOffset_->y;
+            sdk.z += pilotOffset_->z;
+        }
+    }
     if (lastSubmitted_ && nearlyEqual(*lastSubmitted_, sdk)) return;
     if (backend_.submitPose(sdk)) {
         lastSubmitted_ = sdk;
@@ -1899,7 +1957,7 @@ void Coordinator::startGlance(const CameraEntry& target) {
     glanceReturn_.reset();
     glance_->cameraId = target.id;
     // Glance views open at their saved pose.
-    if (target.id != activeCameraId_) glanceTransition(target, target.pose);
+    if (target.id != activeCameraId_) glanceTransition(target, effectiveAirportPose(target));
 }
 
 void Coordinator::glanceTransition(const CameraEntry& cam, const core::CameraPose& target) {

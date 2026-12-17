@@ -7,6 +7,7 @@
 <title>FS Camera Studio</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="studio.css">
 </head>
 <!--
   One page, three surfaces (chosen by app.js from ?surface=):
@@ -25,8 +26,9 @@
     <section class="mc-panel" id="mc-editor" aria-label="Camera Studio in-sim panel">
       <header class="mc-panel-head" id="mc-drag-header">
         <span class="mc-brand-icon"><i data-icon="aperture"></i></span>
-        <div class="mc-brand"><h2>Camera Studio</h2><p>In-sim camera control</p></div>
+        <div class="mc-brand"><h2>Camera Studio</h2><p id="mc-aircraft-name">Waiting for aircraft</p></div>
         <button type="button" class="mc-profile-button" id="mc-profile-picker"><i data-icon="plane"></i><span id="mc-profile-label">Starting Camera Studio...</span><i data-icon="chevron-down"></i></button>
+        <button type="button" id="mc-generate" class="mc-secondary" aria-haspopup="dialog" disabled><i data-icon="view-orbit"></i>Auto cameras</button>
         <button type="button" class="mc-compact-button mc-pop-out" id="mc-pop-out" aria-label="Pop out the editor into its own window" hidden><i data-icon="pop-out"></i><i data-icon="pop-in"></i><span id="mc-pop-out-label">Pop out</span></button>
         <button type="button" class="mc-compact-button" id="mc-compact"><i data-icon="panel-bottom"></i><span>Compact</span></button>
         <button type="button" class="mc-icon-button mc-quiet" id="mc-hide" aria-label="Hide editor and keep quick access"><i data-icon="x"></i></button>
@@ -46,7 +48,12 @@
         <div class="mc-camera-layout" id="mc-camera-layout">
           <aside class="mc-browser" aria-label="Camera library">
             <div class="mc-browser-title"><h3>Camera library</h3><button type="button" class="mc-icon-button mc-secondary" id="mc-add" aria-label="Add camera or category"><i data-icon="plus"></i></button></div>
-            <label class="mc-search"><i data-icon="search"></i><input type="search" id="mc-search" placeholder="Find a camera" aria-label="Find a camera"></label>
+            <label class="mc-search"><i data-icon="search"></i><input type="search" id="mc-search" placeholder="Search views or keys" aria-label="Find a camera"></label>
+            <div class="mc-library-filter" role="group" aria-label="Filter cameras">
+              <button type="button" data-library-filter="all" aria-pressed="true">All</button>
+              <button type="button" data-library-filter="star" aria-pressed="false"><i data-icon="star"></i>Starred</button>
+              <button type="button" data-library-filter="new" aria-pressed="false">New</button>
+            </div>
             <button type="button" class="mc-category-toggle" id="mc-toggle-categories" aria-controls="mc-camera-tree" aria-expanded="false">Expand all</button>
             <div class="mc-tree" id="mc-camera-tree"></div>
             <div class="mc-browser-bottom"><button type="button" id="mc-add-camera"><i data-icon="plus"></i>Add camera</button></div>
@@ -56,9 +63,9 @@
             <div class="mc-camera-binding"><button type="button" id="mc-camera-color" title="Camera name and icon color">Color</button><button type="button" id="mc-category-default" aria-pressed="false">Make category default</button><button type="button" id="mc-editor-mouse-look" class="mc-secondary"><i data-icon="crosshair"></i>Mouse look</button><button type="button" id="mc-camera-binding" class="mc-secondary"><i data-icon="keyboard"></i><span>Assign binding</span></button></div>
             <div class="mc-templook" id="mc-templook" hidden><i data-icon="crosshair"></i><span>Mouse look is offsetting this view in the sim.</span><button type="button" id="mc-recenter">Recenter look</button></div>
             <div class="mc-section-tabs" role="tablist" aria-label="Camera settings">
-              <button type="button" role="tab" id="mc-tab-position" data-tab="position" aria-controls="mc-detail-position" aria-selected="true">Position &amp; Lens</button>
-              <button type="button" role="tab" id="mc-tab-motion" data-tab="motion" aria-controls="mc-detail-motion" aria-selected="false">Motion</button>
-              <button type="button" role="tab" id="mc-tab-behavior" data-tab="behavior" aria-controls="mc-detail-behavior" aria-selected="false">Behavior</button>
+              <button type="button" role="tab" id="mc-tab-position" data-tab="position" aria-controls="mc-detail-position" aria-selected="true"><i data-icon="crosshair"></i>Position &amp; Lens</button>
+              <button type="button" role="tab" id="mc-tab-motion" data-tab="motion" aria-controls="mc-detail-motion" aria-selected="false"><i data-icon="spline"></i>Motion</button>
+              <button type="button" role="tab" id="mc-tab-behavior" data-tab="behavior" aria-controls="mc-detail-behavior" aria-selected="false"><i data-icon="settings-2"></i>Behavior</button>
             </div>
             <div id="mc-detail-position" role="tabpanel" aria-labelledby="mc-tab-position">
 
@@ -71,7 +78,7 @@
               <div class="mc-axis-grid" id="mc-angle-fields"></div>
               <div class="mc-pose-toolbar"><button type="button" class="mc-secondary mc-save-current-view" id="mc-save-current-view"><i data-icon="camera"></i>Capture current view</button><button type="button" id="mc-restore-pose"><i data-icon="rotate-ccw"></i>Restore saved pose</button><button type="button" id="mc-center-look"><i data-icon="crosshair"></i>Reset rotation</button><small>Type a value, or drag a slider to adjust</small></div>
               <div class="mc-divider"></div>
-              <div class="mc-lens-controls"><div class="mc-lens-top"><h4 id="mc-fov-heading">Field of view - sim FOV</h4><label class="mc-value-input"><input type="number" id="mc-fov-number" min="30" max="110" step="1" value="62" aria-label="Field of view in degrees (sim FOV)"><span>deg</span></label></div>
+              <div class="mc-lens-controls"><div class="mc-lens-top"><h4 id="mc-fov-heading">Field of view</h4><label class="mc-value-input"><input type="number" id="mc-fov-number" min="30" max="110" step="1" value="62" aria-label="Field of view in degrees (sim FOV)"><span>deg</span></label></div>
               <input type="range" id="mc-fov-range" min="30" max="110" step="1" value="62" aria-label="Field of view">
               <div class="mc-range-labels"><span id="mc-fov-min-label">30 deg - close</span><span id="mc-fov-max-label">110 deg - wide</span></div>
               <div class="mc-lens-presets"><button type="button" data-fov="40" aria-pressed="false">Close</button><button type="button" data-fov="62" aria-pressed="true">Natural</button><button type="button" data-fov="85" aria-pressed="false">Wide</button></div>
@@ -110,14 +117,16 @@
         </div>
       </div>
       <section class="mc-page" id="mc-page-bindings" role="tabpanel" aria-labelledby="mc-nav-bindings" hidden>
-        <div class="mc-page-header"><div><div class="mc-eyebrow">CONTROL WITHOUT OPENING THE EDITOR</div><h3>Bindings</h3><p>Give your favorite views a key or controller button. Each assignment can be tested here.</p></div></div>
+        <div class="mc-page-header"><div><div class="mc-eyebrow">INPUTS</div><h3>Bindings</h3><p>Assign keys and controller buttons to cameras and actions.</p></div></div>
         <div class="mc-binding-filters"><label class="mc-search"><i data-icon="search"></i><input type="search" id="mc-binding-search" placeholder="Search actions, cameras or keys" aria-label="Search bindings"></label><select id="mc-binding-status" aria-label="Assignment filter"><option value="all">All assignments</option><option value="assigned">Assigned</option><option value="unassigned">Unassigned</option></select><select id="mc-binding-kind" aria-label="Input type filter"><option value="all">All input types</option><option value="key">Keyboard</option><option value="joystick">Controller</option></select></div>
         <button type="button" id="mc-toggle-bindings" class="mc-category-toggle" aria-controls="mc-bindings-list" aria-expanded="false">Expand all</button><div id="mc-binding-count" class="mc-note" role="status"></div><div id="mc-bindings-list"></div><div id="mc-binding-result" class="mc-binding-result" aria-live="polite">Select an assignment, then test it.</div>
       </section>
       <section class="mc-page" id="mc-page-profiles" role="tabpanel" aria-labelledby="mc-nav-profiles" hidden>
-        <div class="mc-page-header"><div><div class="mc-eyebrow">A VIEW SET FOR EVERY FLIGHT</div><h3>Camera profiles</h3><p>Aircraft profiles and a shared airport library.</p></div><button type="button" id="mc-new-profile" class="mc-primary"><i data-icon="plus"></i>Save as new</button></div>
+        <div class="mc-page-header"><div><div class="mc-eyebrow">LIBRARY</div><h3>Camera profiles</h3><p>Choose a view set for your aircraft or manage shared airport cameras.</p></div><button type="button" id="mc-new-profile" class="mc-primary"><i data-icon="plus"></i>Save as new</button></div>
         <div id="mc-aircraft-card"></div>
-        <h4 class="mc-profile-section-title">Aircraft profiles</h4>
+        <div class="mc-profile-toolbar"><h4 class="mc-profile-section-title">Aircraft profiles</h4>
+          <label class="mc-search"><i data-icon="search"></i><input type="search" id="mc-profile-search" placeholder="Search profiles or aircraft" aria-label="Search profiles or aircraft"></label>
+        </div>
         <div class="mc-profile-list" id="mc-profiles-list"></div>
         <div class="mc-profile-actions"><button type="button" class="mc-secondary" id="mc-create-profile"><i data-icon="folder-plus"></i>New profile</button><button type="button" class="mc-secondary" id="mc-import-profile"><i data-icon="download"></i>Import profile</button><button type="button" class="mc-secondary" id="mc-export-profile"><i data-icon="upload"></i><span>Export current</span></button><button type="button" class="mc-secondary" id="mc-backups"><i data-icon="history"></i>Backups</button></div>
         <div id="mc-airports-summary" class="mc-airports-summary"></div>
@@ -132,7 +141,10 @@
         <div id="mc-traffic-list" class="mc-traffic-list" aria-label="Nearby aircraft"></div>
       </section>
       <section class="mc-page" id="mc-page-settings" role="tabpanel" aria-labelledby="mc-nav-settings" hidden>
-        <div class="mc-page-header"><div><div class="mc-eyebrow">MAKE THE PANEL YOURS</div><h3>Settings</h3><p>Preferences apply across your camera profiles.</p></div></div>
+        <div class="mc-page-header"><div><div class="mc-eyebrow">WORKSPACE</div><h3>Settings</h3><p>Preferences apply across your camera profiles.</p></div>
+          <label class="mc-search"><i data-icon="search"></i><input type="search" id="mc-setting-search" placeholder="Find a setting" aria-label="Find a setting" aria-controls="mc-setting-results"></label>
+        </div>
+        <div id="mc-setting-results" hidden></div>
         <div class="mc-settings-section"><div class="mc-section-label">Navigation &amp; appearance</div>
           <label class="mc-switch-row"><span class="mc-switch-copy"><span>Show shortcut hints</span><small>Display view IDs beside cameras and quick-access buttons.</small></span><input type="checkbox" class="mc-switch" id="mc-setting-shortcuts" checked></label>
           <label class="mc-switch-row"><span class="mc-switch-copy"><span>Stronger selection highlight</span><small>Add a clear outline around the selected camera.</small></span><input type="checkbox" class="mc-switch" id="mc-setting-contrast"></label>
@@ -192,6 +204,8 @@
 <script src="aircraft-study.js"></script>
 <script src="msfs-study.js"></script>
 <script src="aircraft-footprints.js"></script>
+<script src="airliners.js"></script>
+<script src="camera-plan.js"></script>
 <script src="icons.js"></script>
 <script src="msfs-panel.js"></script>
 <script src="bridge.js"></script>

@@ -221,9 +221,36 @@ void Repository::load(LoadDone done) {
         } else if (anyFile) {
             notes.push_back("Saved Camera Studio data could not be read. Starting with an empty library; the damaged files are kept until the next save.");
         }
-        loaded_ = true;
-        done(std::move(notes));
-        startNext();
+        auto ready=[this,done,notes=std::move(notes)](std::optional<std::string> bytes) mutable {
+            // Hydrate in memory only. The next ordinary save records the
+            // library marker, so deleted and edited profiles stay that way.
+            if (bytes && bytes->size()<kMaxStoreBytes/2) {
+                auto bundle=js::parse(*bytes);
+                auto library=js::object(bundle,"library");
+                if (!library.empty() && js::array(bundle,"profiles").size()<=300 &&
+                    serialize(state_,{}).size()+bytes->size()+262144<kMaxStoreBytes) {
+                    std::set<std::string> existing;
+                    for (const auto& [_,rec]:state_.profiles) {
+                        const auto key=js::str(js::object(rec.current,"aircraftMatch"),"modelKey");
+                        if (!key.empty()) existing.insert(key);
+                    }
+                    for (auto& doc:bundle["profiles"]) {
+                        const auto id=js::str(doc,"profileId");
+                        const auto key=js::str(js::object(doc,"aircraftMatch"),"modelKey");
+                        if (state_.profiles.count(id) || existing.count(key) || !validateProfile(doc).ok()) continue;
+                        doc["revision"]=1;
+                        state_.profiles.emplace(id,ProfileRecord{std::move(doc),{}});
+                    }
+                    state_.navigation["airlinerLibrary"]=std::move(library);
+                }
+            }
+            loaded_ = true;
+            done(std::move(notes));
+            startNext();
+        };
+        if ((best || !anyFile) && !state_.navigation.contains("airlinerLibrary") && slots_[0]=="\\work\\fscs-store-a.json")
+            driver_.readFile("\\work\\fscs-factory-v1.json",std::move(ready));
+        else ready(std::nullopt);
     };
     for (int i = 0; i < 2; ++i)
         driver_.readFile(slots_[i], [ctx, i, finishLoad](std::optional<std::string> bytes) {

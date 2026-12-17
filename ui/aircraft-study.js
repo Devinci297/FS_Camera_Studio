@@ -10,12 +10,16 @@
     for(const line of text.split(/\r?\n/)){const m=line.match(/^P (\S+) (.*)$/);if(m&&Number.isFinite(Number(m[2])))p[m[1]]=Number(m[2]);}
     return p;
   }
-  function fromAcf(p){
-    const n=(k,fallback)=>{const v=p[k]??fallback;if(!Number.isFinite(v))throw Error('Missing ACF geometry: '+k);return v;};
+  function fromAcf(p,{cameraOnly=false}={}){
+    const n=(k,fallback)=>{const v=p[k] == null ? fallback : p[k];if(!Number.isFinite(v))throw Error('Missing ACF geometry: '+k);return v;};
     const cg=[n('acf/_cgX',0),n('acf/_cgY'),n('acf/_cgZ')];
     const frd=v=>[(cg[2]-v[2])*FT,(v[0]-cg[0])*FT,(cg[1]-v[1])*FT];
     const polygons=[],bodies=[],wings=[],landmarks=[],obstacles=[];
-    const groups=[...new Set(Object.keys(p).map(k=>k.match(/^(_(?:body|wing)\/\d+)\//)?.[1]).filter(Boolean))];
+    const groups = new Set();
+    for (const key of Object.keys(p)) {
+      const match = key.match(/^(_(?:body|wing)\/\d+)\//);
+      if (match) groups.add(match[1]);
+    }
     const rotate=(v,base)=>{
       // Rotate in FRD, then return to Plane Maker's right/up/aft frame.
       let [x,y,z]=[-v[2],v[0],-v[1]];
@@ -43,7 +47,7 @@
       obstacles.push({polygon:poly,maxDown:Math.max(...points.map(p=>p[2]))});
     }
     const rotors=[];
-    for(let i=0;i<n('acf/_num_prop',0);i++){
+    for(let i=0;i<Math.min(64,n('acf/_num_prop',0));i++){
       const base='_blad/'+i,radius=n(base+'/_semilen_SEG',0);
       if(radius<=0)continue;
       const disk=[];
@@ -61,6 +65,16 @@
     const extent=b=>Math.max(...b.points.map(p=>p[0]))-Math.min(...b.points.map(p=>p[0]));
     const fus=bodies.sort((a,b)=>extent(b)-extent(a))[0],nose=fus.points.reduce((a,b)=>a[0]>b[0]?a:b),tail=fus.points.reduce((a,b)=>a[0]<b[0]?a:b);
     const center=fus.points.reduce((a,b)=>a.map((v,i)=>v+b[i]/fus.points.length),[0,0,0]),length=nose[0]-tail[0];
+    // Framing needs the envelope, even on floats or a gearless model.
+    if(cameraOnly){
+      const bounds=[[Infinity,-Infinity],[Infinity,-Infinity]];
+      for(const poly of polygons)for(const v of poly)for(let i=0;i<2;i++){
+        bounds[i][0]=Math.min(bounds[i][0],v[i]);bounds[i][1]=Math.max(bounds[i][1],v[i]);
+      }
+      const [[aft,fore],[left,right]]=bounds;
+      return {source:'X-Plane flight model',polygons,lengthMeters:fore-aft,
+        spanMeters:right-left,center:[(fore+aft)/2,(left+right)/2,center[2]]};
+    }
     const add=(name,point,direction,kind='airframe')=>landmarks.push({name,point,direction,kind});
     const sidePoint=(fraction,side)=>{const f=nose[0]-length*fraction;const near=fus.points.filter(v=>Math.abs(v[0]-f)<length*.08);return (near.length?near:fus.points).reduce((a,b)=>side*b[1]>side*a[1]?b:a);};
     const gear=[];
@@ -82,7 +96,7 @@
       if(!candidates.length)return;
       const main=candidates.sort((a,b)=>b.area-a.area)[0];
       const selected=candidates.filter(w=>Math.abs((Math.max(...w.points.map(v=>v[0]))+Math.min(...w.points.map(v=>v[0])))/2-(Math.max(...main.points.map(v=>v[0]))+Math.min(...main.points.map(v=>v[0])))/2)<length*.3);
-      const points=selected.flatMap(w=>w.points).filter(v=>side*v[1]>.5),tip=points.reduce((a,b)=>side*a[1]>side*b[1]?a:b);
+      const points=[].concat(...selected.map(w=>w.points)).filter(v=>side*v[1]>.5),tip=points.reduce((a,b)=>side*a[1]>side*b[1]?a:b);
       const outer=points.filter(v=>side*v[1]>side*tip[1]*.65),lead=outer.reduce((a,b)=>a[0]>b[0]?a:b),trail=outer.reduce((a,b)=>a[0]<b[0]?a:b);
       return {tip,lead,trail,center:points.reduce((a,b)=>a.map((v,i)=>v+b[i]/points.length),[0,0,0])};
     };
@@ -98,7 +112,7 @@
     add('Right aft fuselage',sidePoint(.8,1),[0,1]);add('Tail',tail,[-1,0]);add('Left aft fuselage',sidePoint(.8,-1),[0,-1]);
     rest.filter(g=>g.point[1]<0).forEach(g=>add('Landing gear '+(g.index+1),g.point,[0,-1],'gear'));
     if(left){add('Left wing trailing edge',left.trail,[-1,-1]);add('Left wing tip',left.tip,[0,-1]);add('Left wing leading edge',left.lead,[1,-1]);}engineStops(-1);
-    const pitch=n('acf/_the_eqlbm',0)*Math.PI/180,all=polygons.flat();
+    const pitch=n('acf/_the_eqlbm',0)*Math.PI/180,all=[].concat(...polygons);
     return {version:1,source:'X-Plane ACF flight-model geometry',polygons,obstacles,landmarks,groundDown:n('acf/_h_eqlbm')*FT/Math.cos(pitch),groundSlope:Math.tan(pitch),lengthMeters:length,spanMeters:Math.max(...all.map(v=>v[1]))-Math.min(...all.map(v=>v[1]))};
   }
   const api={parseAcf,fromAcf};root.FSCAircraftStudy=api;if(typeof module!=='undefined')module.exports=api;

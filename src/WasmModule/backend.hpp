@@ -113,6 +113,14 @@ public:
     // Read-only current world position, separate from capture/seed replies.
     // MSFS may lift airport cameras above terrain or buildings after submission.
     virtual std::optional<core::Vec3> worldCameraPosition() { return std::nullopt; }
+    // SDK XYZ displacement of the native pilot camera from the package eyepoint.
+    virtual std::optional<core::Vec3> nativePilotOrigin() { return std::nullopt; }
+    // Synchronous reads for an isolated, parked native definition sweep.
+    // Never consume the asynchronous CaptureView reply lane here.
+    virtual std::vector<std::string> nativePresets() { return {}; }
+    virtual std::optional<SdkPose> readPreset(Referential) { return std::nullopt; }
+    // X-Plane uses an absolute body-frame anchor for cockpit head datarefs.
+    virtual void setAircraftEyepoint(const core::Vec3&) {}
     // Airport cameras: the ground altitude (meters MSL) their height was measured from, NAN for any other camera. A
     // simulator that does not lift airport cameras over its terrain itself (X-Plane) raises a world camera by how much
     // the terrain under it is above this, so the height holds on sloping ground.

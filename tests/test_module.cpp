@@ -1,4 +1,6 @@
 #include "test.hpp"
+#include <cstdlib>
+#include <fstream>
 #include <set>
 #include <algorithm>
 
@@ -50,6 +52,10 @@ struct ModuleRig {
     std::size_t seen = 0;
 
     ModuleRig() { app.start(t); }
+    explicit ModuleRig(const std::map<std::string,std::string>& files) {
+        storage.files = files;
+        app.start(t);
+    }
 
     // Messages to panels since the last call, reassembled.
     std::vector<json> drain() {
@@ -85,9 +91,10 @@ struct ModuleRig {
             app.update(t);
         }
     }
-    void flight(const std::string& aircraftPath = "SimObjects\\Airplanes\\Asobo-C152\\aircraft.cfg") {
+    void flight(const std::string& aircraftPath = "SimObjects\\Airplanes\\Asobo-C152\\aircraft.cfg",
+                const std::string& simVersion = "1.8.16.0") {
         frame();
-        app.onEvent(be::Connected{"1.8.16.0"}, t);
+        app.onEvent(be::Connected{simVersion}, t);
         app.onEvent(be::AircraftLoaded{aircraftPath}, t);
         app.onEvent(be::CameraStatus{SdkAvailability::NotAcquired, false}, t);
         frame();
@@ -150,6 +157,480 @@ TEST_CASE("module: creating a profile for the loaded aircraft opens it and match
     CHECK(m.app.workingProfile().is_object());
     CHECK(m.app.coordinator().canActivate());  // automatic mapping requires no wizard
     CHECK(m.app.coordinator().blockReason().empty());
+}
+
+TEST_CASE("module: installed airliner views stay editable and matched after restart") {
+    ModuleRig seed;
+    auto st = seed.app.repository().committed();
+    st.txn = 1;
+    auto& fleet = st.navigation["airlinerLibrary"];
+    for (const std::string code : {"A320", "A350900", "A3501000"}) {
+        auto doc = fscs::profiles::makeStarterProfile(code, "", code);
+        const auto id = js::str(doc,"profileId");
+        st.profiles[id].current = doc;
+        fleet["types"][id] = code;
+        fleet["aliases"][code] = {id,code.size()};
+        if (code == "A350900") fleet["aliases"]["A350"] = {id,1};
+    }
+    const std::string path = "SimObjects/Airplanes/A350/presets/A350-1000/config/aircraft.cfg";
+    ModuleRig m(std::map<std::string,std::string>{{"\\work\\fscs-store-a.json",fscs::profiles::Repository::serialize(st,{})}});
+    m.flight(path);
+    m.panel("Hello", {{"surface","main"}});
+    CHECK_EQ(js::str(m.app.workingProfile(),"name"),std::string("A3501000"));
+    CHECK(m.app.coordinator().canActivate());
+    auto cam = m.app.workingProfile()["cameras"][0];
+    cam["name"] = "My seat";
+    cam["positionMetersFRD"] = {0.08,0.1,-0.04};
+    m.panel("UpdateDraft", {{"ops", {{{"op","setCamera"},{"camera",cam}}}}}, "main-1", m.app.draftRevision());
+    m.panel("CommitChanges", {{"backup",true}});
+    m.frame(2);
+    ModuleRig reload(m.storage.files);
+    reload.flight("SimObjects/Airplanes/Fenix_A320/aircraft.cfg");
+    CHECK_EQ(js::str(reload.app.workingProfile(),"name"),std::string("A320"));
+    reload.flight("SimObjects/Airplanes/Asobo_C172SP/aircraft.cfg");
+    CHECK_EQ(reload.app.repository().committed().profiles.size(),std::size_t{3});
+    CHECK(!reload.app.coordinator().canActivate());
+    reload.flight("SimObjects/Airplanes/A350/presets/A350-900/config/aircraft.cfg");
+    CHECK_EQ(js::str(reload.app.workingProfile(),"name"),std::string("A350900"));
+    reload.flight(path);
+    CHECK(reload.app.coordinator().canActivate());
+    CHECK(reload.app.workingProfile()["cameras"][0]["name"] == "My seat");
+    CHECK(reload.app.workingProfile()["cameras"][0]["positionMetersFRD"] == cam["positionMetersFRD"]);
+}
+
+TEST_CASE("module: a streamed title learns a stable pilot origin once and restores it after switching and restarting") {
+    ModuleRig seed;
+    auto st = seed.app.repository().committed();
+    st.txn = 1;
+    auto generic = fscs::profiles::makeStarterProfile("Generic", "", "A320");
+    auto streamed = fscs::profiles::makeStarterProfile("Streamed", "", "A320neo V2");
+    auto exact = fscs::profiles::makeStarterProfile("Exact", "local", "Local");
+    streamed["aircraftMatch"]["titles"] = {"A320neo V2"};
+    streamed["calibration"]["nativePilotOrigin"] = true;
+    streamed["cameras"][0]["positionMetersFRD"] = {.1,.2,-.3};
+    for (const auto& doc : {generic,streamed,exact}) st.profiles[js::str(doc,"profileId")].current = doc;
+    st.navigation["airlinerLibrary"]["aliases"]["A320"] = {generic["profileId"],4};
+    ModuleRig m(std::map<std::string,std::string>{{"\\work\\fscs-store-a.json",fscs::profiles::Repository::serialize(st,{})}});
+    m.flight("SimObjects/Airplanes/A320/aircraft.cfg","12.2.282174.999");
+    CHECK(m.app.workingProfile()["name"]=="Generic");
+    m.app.onEvent(be::AircraftTitle{"A320neo V2"},m.t);
+    m.frame(40);
+    CHECK(m.app.workingProfile()["name"]=="Streamed");
+    CHECK(!m.app.coordinator().canActivate());
+    m.camera.nativePilot = fscs::core::Vec3{0.,0.,0.};
+    m.frame(10);
+    m.camera.nativePilot = fscs::core::Vec3{.1,.5,-2.};
+    m.frame(9);
+    CHECK(!m.app.coordinator().canActivate());
+    m.frame(23);
+    CHECK(m.app.coordinator().canActivate());
+    CHECK(m.camera.submitted.empty());
+    m.camera.nativePilot = fscs::core::Vec3{1.,2.,3.};
+    m.frame(20);
+    m.panel("ActivateCamera",{{"cameraId",streamed["cameras"][0]["id"]}});
+    m.app.onEvent(be::CameraStatus{SdkAvailability::Acquired,false},m.t);
+    m.frame(65);
+    CHECK(!m.camera.submitted.empty());
+    CHECK_NEAR(m.camera.submitted.back().x,-.1,1e-5);
+    CHECK_NEAR(m.camera.submitted.back().y,.8,1e-5);
+    CHECK_NEAR(m.camera.submitted.back().z,-1.9,1e-5);
+    m.camera.nativePilot.reset();
+    m.flight("SimObjects/Airplanes/local/aircraft.cfg");
+    m.app.onEvent(be::AircraftTitle{"A320neo V2"},m.t);
+    m.frame(2);
+    CHECK(m.app.workingProfile()["name"]=="Exact");
+    m.flight("SimObjects/Airplanes/A320/aircraft.cfg");
+    m.app.onEvent(be::AircraftTitle{"A320neo V2"},m.t);
+    m.frame(40);
+    CHECK(m.app.coordinator().canActivate());
+    ModuleRig reload(m.storage.files);
+    reload.flight("SimObjects/Airplanes/A320/aircraft.cfg","12.2.282174.999");
+    reload.app.onEvent(be::AircraftTitle{"A320neo V2"},reload.t);
+    reload.frame(60);
+    CHECK(reload.app.coordinator().canActivate());
+    CHECK_EQ(reload.camera.pilotReads,0);
+    reload.panel("ActivateCamera",{{"cameraId",streamed["cameras"][0]["id"]}});
+    reload.app.onEvent(be::CameraStatus{SdkAvailability::Acquired,false},reload.t);
+    reload.frame(65);
+    CHECK_NEAR(reload.camera.submitted.back().z,-1.9,1e-5);
+    reload.flight("SimObjects/Airplanes/A320/presets/other/aircraft.cfg");
+    reload.app.onEvent(be::AircraftTitle{"A320neo V2"},reload.t);
+    reload.frame(60);
+    CHECK(!reload.app.coordinator().canActivate());
+    CHECK(reload.camera.pilotReads>0);
+}
+
+TEST_CASE("module: first-load alignment preserves draft and saved Fenix offsets, bindings and capture coordinates") {
+    ModuleRig seed;
+    auto st=seed.app.repository().committed();
+    st.txn=1;
+    auto doc=fscs::profiles::makeStarterProfile("My seat","fnx_32x","FenixA320 CFM SL");
+    doc["aircraftMatch"]["variantKey"]="presets/fnx/fnx_320_cfm_sl/config";
+    auto& seat=doc["cameras"][0];
+    seat["name"]="Moved seat";
+    seat["positionMetersFRD"]={-2.350041,.054709,-.775325};
+    const auto id=js::str(doc,"profileId");
+    st.profiles[id].current=doc;
+    const std::string path="SimObjects/Airplanes/FNX_32X/presets/fnx/FNX_320_CFM_SL/config/aircraft.cfg";
+    ModuleRig m(std::map<std::string,std::string>{{"\\work\\fscs-store-a.json",fscs::profiles::Repository::serialize(st,{})}});
+    m.flight(path,"12.2.282174.999");
+    m.panel("Hello",{{"surface","main"}});
+    auto cam=m.app.workingProfile()["cameras"][0];
+    cam["name"]="My preferred height";
+    cam["positionMetersFRD"][2]=-.875325;
+    m.panel("UpdateDraft",{{"ops",{{{"op","setCamera"},{"camera",cam}}}}},"main-1",m.app.draftRevision());
+    const auto draft=m.app.workingProfile();
+    const auto revision=m.app.draftRevision();
+    const auto files=m.storage.files;
+    m.camera.nativePilot=fscs::core::Vec3{.045291,.675325,-2.25};
+    m.frame(75);
+    CHECK(m.camera.submitted.empty());
+    CHECK(m.app.workingProfile()==draft);
+    CHECK_EQ(m.app.draftRevision(),revision);
+    CHECK_EQ(m.app.repository().committed().txn,1);
+    CHECK(m.app.repository().committed().bindings==st.bindings);
+    CHECK(m.storage.files.at("\\work\\fscs-store-a.json")==files.at("\\work\\fscs-store-a.json"));
+    m.drain();
+    m.panel("CaptureView",{{"cameraId",cam["id"]}});
+    SdkPose sample;
+    sample.z=-2.15;
+    m.app.onEvent(be::CameraData{sample},m.t);
+    const auto captured=m.lastEvent("ViewCaptured");
+    CHECK(captured.is_object());
+    CHECK_NEAR(captured["payload"]["positionMetersFRD"][0].get<double>(),-2.350041,1e-6);
+    const auto retry=m.panel("RecalibratePilot",{{"profileId",id}});
+    CHECK_EQ(js::str(m.ackFor(retry),"status"),std::string("Completed"));
+    m.camera.nativePilot.reset();
+    m.frame(60);
+    CHECK(m.app.workingProfile()==draft);
+    m.camera.nativePilot=fscs::core::Vec3{.045291,.675325,-2.20};
+    m.frame(60);
+    CHECK(m.app.workingProfile()==draft);
+    m.panel("CommitChanges",{{"backup",true}});
+    m.frame(3);
+    ModuleRig reload(m.storage.files);
+    reload.flight(path,"12.2.282174.999");
+    reload.frame(60);
+    CHECK_EQ(reload.camera.pilotReads,0);
+    CHECK(reload.app.workingProfile()["cameras"][0]["name"]==cam["name"]);
+    reload.panel("ActivateCamera",{{"cameraId",cam["id"]}});
+    reload.app.onEvent(be::CameraStatus{SdkAvailability::Acquired,false},reload.t);
+    reload.frame(65);
+    CHECK(!reload.camera.submitted.empty());
+    const auto& pose=reload.camera.submitted.back();
+    CHECK_NEAR(pose.x,-.054709,1e-5);
+    CHECK_NEAR(pose.y,.875325,1e-5);
+    CHECK_NEAR(pose.z,-2.1,1e-5);
+}
+
+TEST_CASE("module: XP aligns to the loaded ACF only and restores the body eyepoint before study finishes") {
+    ModuleRig seed;
+    auto st=seed.app.repository().committed();
+    st.txn=1;
+    auto doc=fscs::profiles::makeStarterProfile("Jet","jet","Jet");
+    doc["aircraftMatch"]["variantKey"]="jet.acf";
+    st.profiles[js::str(doc,"profileId")].current=doc;
+    const std::string path="Aircraft/Jet/Jet.acf";
+    const json geometry={{"acfProperties",{{"acf/_pe_xyz/0",-2.},{"acf/_pe_xyz/1",5.},{"acf/_pe_xyz/2",3.},
+                                            {"acf/_cgY",1.},{"acf/_cgZ",33.}}}};
+    ModuleRig m(std::map<std::string,std::string>{{"\\work\\fscs-store-a.json",fscs::profiles::Repository::serialize(st,{})}});
+    m.flight(path,"X-Plane 12450");
+    m.app.onEvent(be::AircraftGeometry{"Aircraft/Other/Jet.acf",geometry},m.t);
+    m.frame(20);
+    CHECK(!m.camera.xpEye);
+    m.app.onEvent(be::AircraftGeometry{path,geometry},m.t);
+    m.frame();
+    CHECK(m.camera.xpEye.has_value());
+    CHECK_NEAR(m.camera.xpEye->x,-.6096,1e-6);
+    CHECK_NEAR(m.camera.xpEye->y,1.2192,1e-6);
+    CHECK_NEAR(m.camera.xpEye->z,-9.144,1e-6);
+    CHECK_EQ(m.camera.pilotReads,0);
+    ModuleRig reload(m.storage.files);
+    reload.flight(path,"X-Plane 12450");
+    CHECK(reload.camera.xpEye.has_value());
+    CHECK_NEAR(reload.camera.xpEye->z,-9.144,1e-6);
+    CHECK(reload.camera.submitted.empty());
+}
+
+TEST_CASE("pilot calibration: stale callbacks, truncated files and failed storage never overwrite profiles") {
+    PilotCalibration fit;
+    FakeStorage storage;
+    storage.deferred=true;
+    fit.begin(storage,"first",0);
+    fit.begin(storage,"second",0);
+    storage.runDeferred();
+    CHECK(fit.state==PilotCalibration::State::Waiting);
+    storage.tearNextWrite=true;
+    fit.save(storage,{1,2,3});
+    storage.runDeferred();
+    CHECK(fit.state==PilotCalibration::State::Temporary);
+    fit.begin(storage,"second",0);
+    storage.runDeferred();
+    CHECK(!fit.origin);
+    CHECK(fit.state==PilotCalibration::State::Waiting);
+    fit.save(storage,{2,3,4});
+    storage.runDeferred();
+    CHECK(fit.state==PilotCalibration::State::Saved);
+    fit.begin(storage,"second",0);
+    fit.begin(storage,"first",0);
+    storage.runDeferred();
+    CHECK(!fit.origin);
+    storage.failNextWrite=true;
+    fit.save(storage,{3,4,5});
+    storage.runDeferred();
+    CHECK(fit.state==PilotCalibration::State::Temporary);
+    CHECK(fit.origin.has_value());
+    CHECK_EQ(storage.files.size(),std::size_t{1});
+}
+
+// Optionally validate the staged export through the production loader. All test
+// writes stay in FakeStorage, even when the source is an installed store.
+TEST_CASE("module: full staged airliner library loads and saves a camera edit") {
+    const auto* root = std::getenv("FSCS_FLEET_TEST_STORE");
+    if (!root || !*root) return;
+    std::map<std::string,std::string> slots;
+    std::ifstream bundle(std::string(root)+"/fscs-factory-v1.json",std::ios::binary);
+    if (bundle.good()) {
+        std::ostringstream contents;
+        contents << bundle.rdbuf();
+        slots["\\work\\fscs-factory-v1.json"]=contents.str();
+    } else for (const std::string file : {"fscs-store-a.json","fscs-store-b.json"}) {
+        std::ifstream input(std::string(root)+"/"+file,std::ios::binary);
+        CHECK(input.good());
+        std::ostringstream contents;
+        contents << input.rdbuf();
+        auto state = fscs::profiles::Repository::deserialize(contents.str(),nullptr,nullptr);
+        CHECK(state.has_value());
+        CHECK_EQ(state->navigation.at("airlinerLibrary").at("types").size(),std::size_t{188});
+        for (const auto& [id,r] : state->profiles)
+            CHECK(!fscs::profiles::toSnapshot(r.current).readOnly);
+        slots["\\work\\"+file] = contents.str();
+    }
+    ModuleRig m(slots);
+    const auto count = m.app.repository().committed().profiles.size();
+    if (const auto* expected=std::getenv("FSCS_TEST_INSTALLED"))
+        CHECK_EQ(count,std::size_t(188+std::atoi(expected)));
+    const auto has = [&](const std::string& name) {
+        for (const auto& [id,r] : m.app.repository().committed().profiles)
+            if (js::str(r.current,"name")==name) return true;
+        return false;
+    };
+    if (const auto* expected = std::getenv("FSCS_TEST_INSTALLED")) {
+        int checked = 0;
+        for (const auto& [id,r] : m.app.repository().committed().profiles) {
+            const auto& match = js::object(r.current,"aircraftMatch");
+            const auto model=js::str(match,"modelKey"), variant=js::str(match,"variantKey");
+            const auto& titles = js::array(match,"titles");
+            if (model.empty() && titles.empty()) continue;
+            const bool xp = variant.ends_with(".acf");
+            json targetDoc,referencePlan;
+            if (const auto* folder=std::getenv("FSCS_TEST_TARGETS")) {
+                const auto filename="fscs-targets-v1-"+id+".json";
+                std::ifstream input(std::string(folder)+"/"+filename,std::ios::binary);
+                CHECK(input.good());
+                std::ostringstream contents;
+                contents << input.rdbuf();
+                m.storage.files["\\work\\"+filename]=contents.str();
+                const auto envelope=js::parse(contents.str());
+                targetDoc=js::parse(js::str(envelope,"body"));
+                referencePlan=js::parse(js::str(envelope,"airframe"));
+                CHECK_EQ(js::str(targetDoc,"profile"),id);
+                CHECK(!js::array(targetDoc,"targets").empty());
+            }
+            const auto path = xp ? "Aircraft/"+model+"/"+variant :
+                "SimObjects/Airplanes/"+(model.empty() ? "streamed-"+id : model)+(variant.empty() ? "" : "/"+variant)+"/aircraft.cfg";
+            m.camera.submitted.clear();
+            m.camera.nativePilot.reset();
+            m.camera.xpEye.reset();
+            m.flight(path,xp ? "X-Plane 12450" : "12.2.282174.999");
+            for (const auto& title:titles) {
+                m.app.onEvent(be::AircraftTitle{title.get<std::string>()},m.t);
+                m.frame(2);
+                CHECK_EQ(js::str(m.app.workingProfile(),"profileId"),id);
+            }
+            CHECK_EQ(js::str(m.app.workingProfile(),"profileId"),id);
+            fscs::core::Vec3 expectedOffset{};
+            if (xp) {
+                auto eye=PilotCalibration::vector(js::get(targetDoc,"eye")).value_or(fscs::core::Vec3{-.9144,-.4572,-1.8288});
+                m.app.onEvent(be::AircraftGeometry{path,{{"acfProperties",{{"acf/_pe_xyz/0",eye.y/.3048},{"acf/_pe_xyz/1",-eye.z/.3048},
+                    {"acf/_pe_xyz/2",-eye.x/.3048},{"acf/_cgY",1.},{"acf/_cgZ",50.}}}}},m.t);
+                m.frame(2);
+                CHECK(m.camera.xpEye.has_value());
+            } else if (!titles.empty()) {
+                m.frame(40);
+                m.panel("ActivateCamera",{{"cameraId",r.current["defaultCameraId"]}});
+                CHECK(m.camera.submitted.empty());
+                m.camera.nativePilot = fscs::core::Vec3{.07,.39,-1.2};
+                expectedOffset=*m.camera.nativePilot;
+                m.frame(36);
+            } else {
+                const auto reference=PilotCalibration::legacyPilot(match);
+                CHECK(reference.has_value());
+                expectedOffset={.03,.05,.07};
+                m.camera.nativePilot = fscs::core::Vec3{-reference->y, -reference->z,reference->x}+expectedOffset;
+                m.frame(65);
+            }
+            if (!targetDoc.is_null()) {
+                if (!xp) {
+                    SdkPose seat;
+                    seat.referential=Referential::SimObject;
+                    seat.x=js::num(targetDoc,"left",0);
+                    if (titles.empty()) {
+                        auto body=*PilotCalibration::vector(js::get(targetDoc,"eye"))+*PilotCalibration::legacyPilot(match);
+                        seat.x=-body.y;seat.y=-body.z;seat.z=body.x;
+                    }
+                    m.camera.presetBody=seat;
+                    be::MotionTelemetry motion;
+                    motion.motion.parkingBrake=1;
+                    for (int i=0;i<16;++i) {
+                        m.app.onEvent(motion,m.t);
+                        m.frame(18);
+                    }
+                }
+                bool saved=false;
+                for (const auto& [key,bytes]:m.storage.files) {
+                    if (key.find("fscs-fits-v1-")==std::string::npos) continue;
+                    const auto fit=js::parse(js::str(js::parse(bytes),"body"));
+                    if (js::str(fit,"key").find(id)==std::string::npos) continue;
+                    CHECK(js::array(fit,"protected").empty());
+                    CHECK_EQ(js::object(fit,"planned").size(),js::object(referencePlan,"views").size());
+                    CHECK(PilotCalibration::vector(js::get(fit,"shift"))->length()<.0001);
+                    saved=true;
+                }
+                CHECK(saved);
+            }
+            CHECK(m.camera.submitted.empty());
+            for (const auto& c:r.current["cameras"]) {
+                m.panel("ActivateCamera",{{"cameraId",c["id"]}});
+                if (m.camera.submitted.empty()) m.app.onEvent(be::CameraStatus{SdkAvailability::Acquired,false},m.t);
+                m.frame(65);
+                CHECK_EQ(m.app.coordinator().activeCameraId(),js::str(c,"id"));
+                CHECK(!m.camera.submitted.empty());
+                const auto& pose=m.camera.submitted.back();
+                const bool inside=c["mode"]=="aircraftCockpit";
+                CHECK(pose.referential==(inside ? Referential::Eyepoint : Referential::SimObject));
+                const auto offset=inside ? expectedOffset : fscs::core::Vec3{};
+                const auto& frd=c["positionMetersFRD"];
+                // XP uses the default SDK adapter and converts back to body
+                // axes in writeHead. The verified MSFS build has X positive left.
+                const auto& plan=js::object(js::object(referencePlan,"views"),js::str(c,"id").c_str());
+                const auto delta=PilotCalibration::vector(js::get(plan,"d")).value_or(fscs::core::Vec3{});
+                CHECK_NEAR(pose.x,offset.x+(xp ? 1. : -1.)*(frd[1].get<double>()+delta.y),1e-5);
+                CHECK_NEAR(pose.y,offset.y-frd[2].get<double>()-delta.z,1e-5);
+                CHECK_NEAR(pose.z,offset.z+frd[0].get<double>()+delta.x,1e-5);
+                CHECK_NEAR(pose.fovRad,c["projection"]["value"].get<double>(),1e-5);
+            }
+            m.services.sent.clear();
+            m.seen=0;
+            ++checked;
+        }
+        CHECK_EQ(checked,std::atoi(expected));
+    }
+    if (std::getenv("FSCS_TEST_INI_A380")) {
+        m.camera.submitted.clear();
+        m.camera.nativePilot.reset();
+        const std::string rr="SimObjects/Airplanes/inibuilds-a380/presets/inibuilds/a380-800_rr_basic/config/aircraft.cfg";
+        m.flight(rr,"12.2.282174.999");
+        const auto p=m.app.workingProfile();
+        CHECK_EQ(js::str(p,"name"),std::string("iniBuilds A380-800 RR Basic"));
+        CHECK_EQ(p["cameras"].size(),std::size_t{57});
+        CHECK(p["cameras"][0]["positionMetersFRD"]==json::array({8.470916,.021189,-5.840405}));
+        for (const auto& c:p["cameras"]) {
+            CHECK(js::boolean(c,"favorite",false));
+            m.panel("ActivateCamera",{{"cameraId",c["id"]}});
+            if (m.camera.submitted.empty()) m.app.onEvent(be::CameraStatus{SdkAvailability::Acquired,false},m.t);
+            m.frame(65);
+            CHECK_EQ(m.app.coordinator().activeCameraId(),js::str(c,"id"));
+            CHECK(!m.camera.submitted.empty());
+            const auto& pose=m.camera.submitted.back();
+            CHECK(pose.referential==(c["mode"]=="aircraftCockpit"?Referential::Eyepoint:Referential::SimObject));
+            const auto& frd=c["positionMetersFRD"];
+            // The full fleet test above learned a nonzero offset. It must be
+            // restored on the return flight, with no new sample available.
+            const bool aligned=std::getenv("FSCS_TEST_INSTALLED") && c["mode"]=="aircraftCockpit";
+            CHECK_NEAR(pose.x,(aligned?.03:0.)-frd[1].get<double>(),1e-5);
+            CHECK_NEAR(pose.y,(aligned?.05:0.)-frd[2].get<double>(),1e-5);
+            CHECK_NEAR(pose.z,(aligned?.07:0.)+frd[0].get<double>(),1e-5);
+            CHECK_NEAR(pose.fovRad,c["projection"]["value"].get<double>(),1e-5);
+        }
+        m.flight("SimObjects/Airplanes/inibuilds-a380/presets/inibuilds/a380-800_ea_basic/config/aircraft.cfg");
+        CHECK_EQ(js::str(m.app.workingProfile(),"name"),std::string(has("iniBuilds A380-800 EA Basic")?"iniBuilds A380-800 EA Basic":"Airbus A380-800"));
+        m.flight(rr);
+        CHECK_EQ(js::str(m.app.workingProfile(),"profileId"),js::str(p,"profileId"));
+    }
+    m.flight("SimObjects/Airplanes/fnx_32x/aircraft.cfg");
+    m.app.onEvent(be::AircraftTitle{"FenixA320 CFM SL"},m.t);
+    m.frame(2);
+    CHECK_EQ(js::str(m.app.workingProfile(),"name"),std::string("Airbus A320"));
+    m.flight("SimObjects/Airplanes/A350/presets/inibuilds/a350-1000_default_cabin/config/aircraft.cfg");
+    CHECK_EQ(js::str(m.app.workingProfile(),"name"),std::string(has("iniBuilds A350-1000")?"iniBuilds A350-1000":"Airbus A350-1000"));
+    const bool fenix = has("Fenix A320 CFM SL");
+    const std::string path = fenix ? "SimObjects/Airplanes/FNX_32X/presets/fnx/FNX_320_CFM_SL/config/aircraft.cfg"
+                                   : "Aircraft/Zibo B737-800X 4.05.33/b738.acf";
+    m.flight(path);
+    m.panel("Hello", {{"surface","main"}});
+    CHECK_EQ(js::str(m.app.workingProfile(),"name"),std::string(fenix?"Fenix A320 CFM SL":has("Zibo 737-800")?"Zibo 737-800":"Boeing 737-800"));
+    auto cam=m.app.workingProfile()["cameras"][0];
+    cam["name"]="My pilot";
+    cam["positionMetersFRD"]={.05,.03,-.02};
+    m.panel("UpdateDraft", {{"ops", {{{"op","setCamera"},{"camera",cam}}}}}, "main-1", m.app.draftRevision());
+    m.panel("CommitChanges", {{"backup",true}});
+    m.frame(3);
+    ModuleRig restored(m.storage.files);
+    restored.flight(path);
+    CHECK_EQ(restored.app.repository().committed().profiles.size(),count);
+    CHECK(restored.app.workingProfile()["cameras"][0]["name"] == "My pilot");
+    CHECK(restored.app.workingProfile()["cameras"][0]["positionMetersFRD"] == cam["positionMetersFRD"]);
+}
+
+TEST_CASE("module: generated aircraft profiles validate, rekey and preserve the previous set") {
+    ModuleRig m;
+    m.flight("SimObjects/Airplanes/Custom/variants/test/aircraft.cfg");
+    m.panel("Hello", {{"surface", "main"}});
+    m.panel("CreateProfile", {{"name", "Manual"}, {"forAircraft", true}});
+    m.drain();
+    const auto original = m.app.workingProfile();
+    auto source = fscs::profiles::makeStarterProfile("Generated", "custom", "Custom");
+    auto outside = source["cameras"][0];
+    outside["id"] = fscs::profiles::newUuid();
+    outside["name"] = "Chase";
+    outside["viewId"] = 2;
+    outside["mode"] = "aircraftExterior";
+    outside["positionMetersFRD"] = {-41.0, 0, -6.5};
+    outside["interaction"] = false;
+    outside["requiredCapabilities"] = json::array();
+    outside["trackingPolicy"] = "off";
+    source["categories"][0]["cameraIds"].push_back(outside["id"]);
+    source["categories"][0]["defaultCameraId"] = outside["id"];
+    source["cameras"].push_back(outside);
+    json request{{"name","Generated"},{"from","generated"},{"expectedAircraftModelKey","custom"},
+                 {"forAircraft",true},{"expectedVariantKey","variants/wrong"},{"categories",source["categories"]},
+                 {"cameras",source["cameras"]},{"defaultCameraId",source["defaultCameraId"]}};
+    auto submit = [&]() { return js::str(m.ackFor(m.panel("CreateProfile",request)), "status"); };
+    CHECK_EQ(submit(), std::string("Rejected"));
+    request["expectedVariantKey"] = "variants/test";
+    request["cameras"][0]["mode"] = "airport";
+    CHECK_EQ(submit(), std::string("Rejected"));
+    request["cameras"][0]["mode"] = "aircraftCockpit";
+    request["cameras"][1]["positionMetersFRD"] = {90000,0,0};
+    CHECK_EQ(submit(), std::string("Rejected"));
+    CHECK(m.app.workingProfile() == original);
+    request["cameras"] = source["cameras"];
+    CHECK_EQ(submit(), std::string("Pending"));
+    m.frame(2);
+    const auto saved = m.app.workingProfile();
+    CHECK_EQ(m.app.repository().committed().profiles.size(), std::size_t{2});
+    CHECK(saved["profileId"] != original["profileId"]);
+    CHECK(saved["cameras"][1]["id"] != outside["id"]);
+    CHECK(saved["categories"][0]["defaultCameraId"] == saved["cameras"][1]["id"]);
+    CHECK(saved["cameras"][1]["positionMetersFRD"] == outside["positionMetersFRD"]);
+    CHECK(saved["aircraftMatch"]["modelKey"] == "custom");
+    CHECK(saved["aircraftMatch"]["variantKey"] == "variants/test");
+    CHECK(m.app.coordinator().canActivate());
+    m.flight("SimObjects/Airplanes/Custom/variants/long/aircraft.cfg");
+    CHECK(m.app.workingProfile()["profileId"] == original["profileId"]);
+    m.flight("SimObjects/Airplanes/Custom/variants/test/aircraft.cfg");
+    CHECK(m.app.workingProfile()["profileId"] == saved["profileId"]);
 }
 
 TEST_CASE("module: imported views can be copied to any loaded aircraft without replacing either profile") {
@@ -1333,4 +1814,312 @@ TEST_CASE("module: binoculars binding with panels closed zooms to the working se
     CHECK_NEAR(m.camera.submitted.back().fovRad, cameraFov, 1e-12);
     // Nothing about the zoom reaches the working profile.
     CHECK_EQ(m.app.workingProfile().dump().find("binoculars"), std::string::npos);
+}
+
+TEST_CASE("module: parked streamed instrument and window sweep protects edits and restores without reacquiring") {
+    ModuleRig seed;
+    auto st=seed.app.repository().committed();
+    st.txn=1;
+    auto doc=fscs::profiles::makeStarterProfile("Fit","jet","Jet");
+    doc["calibration"]["nativePilotOrigin"]=true;
+    const auto id=js::str(doc,"profileId");
+    json targets=json::array();
+    for (int i=0;i<3;++i) {
+        auto c=doc["cameras"][0];
+        const auto cid=fscs::profiles::newUuid();
+        c["id"]=cid;
+        c["viewId"]=i+2;
+        const bool window=i==1;
+        c["name"]=window?"Left cabin":i==0?"Captain PFD & ND":"My edited FMC";
+        c["positionMetersFRD"]=window?json{-6.,-1.,.1}:json{.08,0.,0.};
+        if (window) c["orientationCameraToAnchorXYZW"]={0.,0.,-std::sqrt(.5),std::sqrt(.5)};
+        targets.push_back({{"id",cid},{"name",c["name"]},{"window",window},{"position",c["positionMetersFRD"]},
+            {"point",window?json{-6.,-1.2,.1}:json{.75,0.,0.}},{"h",window?-90:0},{"p",0}});
+        if (i==2) c["positionMetersFRD"][0]=.25;
+        doc["cameras"].push_back(c);
+        doc["categories"][0]["cameraIds"].push_back(cid);
+    }
+    st.profiles[id].current=doc;
+    const auto body=js::dump({{"profile",id},{"stream",true},{"left",.5},{"eye",{0.,0.,0.}},{"targets",targets}});
+    const std::map<std::string,std::string> files{
+        {"\\work\\fscs-store-a.json",fscs::profiles::Repository::serialize(st,{})},
+        {"\\work\\fscs-targets-v1-"+id+".json",js::dump({{"body",body},{"crc",js::crc32(body)}})}};
+    const auto start=[](ModuleRig& m){
+        m.camera.nativePilot=fscs::core::Vec3{};
+        m.camera.presetNames={"Pilot","PFD","FixedOnPlane_Porthole1","FMC","Tail"};
+        SdkPose body;body.referential=Referential::SimObject;body.x=.5;
+        m.camera.presetBody=body;
+        m.flight("SimObjects/Airplanes/jet/aircraft.cfg","12.2.282174.999");
+    };
+    const auto count=[](ModuleRig& m,const char* call){
+        return std::count(m.camera.calls.begin(),m.camera.calls.end(),call);
+    };
+    const auto advance=[&](ModuleRig& m,int frames,bool parked) {
+        for(int i=0;i<frames;++i){
+            be::MotionTelemetry motion;
+            motion.motion.parkingBrake=parked?1:0;
+            motion.motion.onGround=1;
+            motion.motion.groundSpeed=0;
+            m.app.onEvent(motion,m.t);
+            const auto state=m.app.coordinator().ownership();
+            if(state==Ownership::Acquiring)m.app.onEvent(be::CameraStatus{SdkAvailability::Acquired,false},m.t);
+            if(state==Ownership::Releasing)m.app.onEvent(be::CameraStatus{SdkAvailability::NotAcquired,false},m.t);
+            SdkPose sample;sample.z=.125;
+            if(count(m,"definition:FixedOnPlane_Porthole1")){
+                // A streamed porthole several rows from the dimensional
+                // estimate. Raw native read order on this MSFS build is PHB.
+                sample.x=.80;sample.y=.03;sample.z=-8.62;
+                sample.pitchDeg=-3.97;sample.bankDeg=-73.875;sample.headingDeg=13.693;
+            }
+            m.camera.presetEye=sample;
+            m.frame();
+        }
+    };
+    ModuleRig m(files);
+    start(m);
+    advance(m,180,false);
+    const auto beforeSweep=m.app.workingProfile();
+    CHECK_EQ(count(m,"acquire"),0);
+    advance(m,250,true);
+    CHECK_EQ(count(m,"acquire"),1);
+    CHECK_EQ(count(m,"definition:PFD"),1);
+    CHECK_EQ(count(m,"definition:FixedOnPlane_Porthole1"),1);
+    CHECK_EQ(count(m,"definition:FMC"),0);
+    CHECK_EQ(count(m,"release"),1);
+    CHECK(m.camera.submitted.empty());
+    CHECK(m.app.workingProfile()==beforeSweep);
+    CHECK(m.storage.files.at("\\work\\fscs-store-a.json")==files.at("\\work\\fscs-store-a.json"));
+    // Upgrade a previous-generation file after the pilot edited a calibrated
+    // camera. The next sweep may move the window, but must keep the edited
+    // PFD's original .045 m correction on top of its new .19 m position.
+    auto previous=m.storage.files;
+    for (auto& [path,bytes]:previous) if (path.find("fscs-fits-v1-")!=std::string::npos) {
+        auto old=js::parse(js::str(js::parse(bytes),"body"));
+        CHECK_EQ(js::integer(old,"algorithm",0),2);
+        old.erase("algorithm");
+        old["native"].erase(targets[1]["id"].get<std::string>());
+        const auto text=js::dump(old);
+        bytes=js::dump({{"body",text},{"crc",js::crc32(text)}});
+    }
+    st.profiles[id].current["cameras"][1]["positionMetersFRD"][0]=.19;
+    previous["\\work\\fscs-store-a.json"]=fscs::profiles::Repository::serialize(st,{});
+    ModuleRig upgraded(previous);
+    start(upgraded);
+    advance(upgraded,250,true);
+    CHECK_EQ(count(upgraded,"definition:PFD"),0);
+    CHECK_EQ(count(upgraded,"definition:FixedOnPlane_Porthole1"),1);
+    ModuleRig afterUpgrade(upgraded.storage.files);
+    start(afterUpgrade);
+    advance(afterUpgrade,240,true);
+    CHECK_EQ(count(afterUpgrade,"acquire"),0);
+    afterUpgrade.panel("ActivateCamera",{{"cameraId",targets[0]["id"]}});
+    advance(afterUpgrade,90,true);
+    CHECK(!afterUpgrade.camera.submitted.empty());
+    CHECK_NEAR(afterUpgrade.camera.submitted.back().z,.235,1e-5);
+    CHECK_NEAR(afterUpgrade.app.workingProfile()["cameras"][1]["positionMetersFRD"][0].get<double>(),.19,1e-6);
+    ModuleRig reload(m.storage.files);
+    start(reload);
+    advance(reload,240,true);
+    CHECK_EQ(count(reload,"acquire"),0);
+    for(int i=0;i<3;++i) {
+        reload.panel("ActivateCamera",{{"cameraId",targets[i]["id"]}});
+        advance(reload,90,true);
+        CHECK(!reload.camera.submitted.empty());
+        CHECK_NEAR(reload.camera.submitted.back().z,(i==0?.125:i==1?-8.62:.25),1e-5);
+        if (i==1) {
+            CHECK_NEAR(reload.camera.submitted.back().headingDeg,-73.875,1e-5);
+            CHECK_NEAR(reload.camera.submitted.back().bankDeg,13.693,1e-5);
+        }
+        reload.drain();
+        reload.panel("CaptureView",{{"cameraId",targets[i]["id"]}});
+        const auto captured=reload.lastEvent("ViewCaptured");
+        CHECK(captured.is_object());
+        CHECK_NEAR(captured["payload"]["positionMetersFRD"][0].get<double>(),(i==0?.08:i==1?-6.:.25),1e-5);
+    }
+    ModuleRig edited(files);
+    start(edited);
+    advance(edited,100,false);
+    edited.panel("Hello",{{"surface","main"}});
+    auto cam=edited.app.workingProfile()["cameras"][1];
+    cam["positionMetersFRD"][0]=.19;
+    edited.panel("UpdateDraft",{{"ops",{{{"op","setCamera"},{"camera",cam}}}}},"main-1",edited.app.draftRevision());
+    advance(edited,180,true);
+    CHECK_EQ(count(edited,"acquire"),0);
+    edited.panel("CommitChanges",{{"backup",true}});
+    advance(edited,220,true);
+    CHECK_EQ(count(edited,"definition:PFD"),0);
+    CHECK_EQ(count(edited,"definition:FixedOnPlane_Porthole1"),1);
+    CHECK_NEAR(edited.app.workingProfile()["cameras"][1]["positionMetersFRD"][0].get<double>(),.19,1e-6);
+    ModuleRig interrupted(files);
+    start(interrupted);
+    for(int i=0;i<200 && !count(interrupted,"definition:PFD");++i)advance(interrupted,1,true);
+    CHECK(interrupted.app.coordinator().sweeping());
+    advance(interrupted,5,false);
+    advance(interrupted,200,true);
+    CHECK_EQ(count(interrupted,"acquire"),1);
+    CHECK_EQ(count(interrupted,"release"),1);
+    CHECK_EQ(count(interrupted,"definition:FixedOnPlane_Porthole1"),0);
+    for(const auto& [key,value]:interrupted.storage.files) CHECK(key.find("fscs-fits-")==std::string::npos);
+}
+
+TEST_CASE("camera reads: MSFS A310 native angles are independent of the write path and X-Plane") {
+    SdkPose read;
+    const auto ms=qualificationFor(json::object(),"12.2.282174.999");
+    const auto xp=qualificationFor(json::object(),"X-Plane 12450");
+    for(const auto& [pitch,heading,roll]:std::vector<std::array<double,3>>{
+        {8.852,-1.507,0.},{74.434,.262,0.},{72.023,.472,0.},{77.613,1.219,0.},{79.034,-.128,0.},
+        {.91,82.056,-1.804},{-3.972,-73.875,13.693},{24.292,-21.073,0.}}){
+        read.pitchDeg=pitch;
+        read.bankDeg=heading;
+        read.headingDeg=roll;
+        const auto corrected=fromCameraRead(read,ms);
+        const auto submitted=toSdk(corrected,ms.contract,Referential::Eyepoint);
+        CHECK_NEAR(submitted.pitchDeg,pitch,1e-6);
+        CHECK_NEAR(submitted.headingDeg,heading,1e-6);
+        CHECK_NEAR(submitted.bankDeg,roll,1e-6);
+        CHECK_NEAR(fromCameraRead(submitted,xp).orientation.toPbh().headingDeg,heading,1e-6);
+        CHECK_NEAR(fromSdk(submitted,ms.contract).orientation.toPbh().bankDeg,roll,1e-6);
+    }
+}
+
+TEST_CASE("module: streamed A310 passenger recording aligns named instruments and port and starboard panes") {
+    const char* folder=std::getenv("FSCS_TEST_A310");
+    if (!folder) return;
+    const auto bytes=[&](const std::string& file) {
+        std::ifstream input(std::string(folder)+"/"+file,std::ios::binary);
+        CHECK(input.good());
+        std::ostringstream buf;buf<<input.rdbuf();return buf.str();
+    };
+    const auto source=js::parse(bytes("references.json"));
+    const auto& poses=js::object(source,"poses");
+    auto doc=js::parse(bytes("profile.json"));
+    const auto id=js::str(doc,"profileId");
+    ModuleRig seed;
+    auto st=seed.app.repository().committed();
+    st.txn=1;
+    st.profiles[id].current=doc;
+    st.navigation["airlinerLibrary"]["aliases"]["A310"]={id,4};
+    std::map<std::string,std::string> files{
+        {"\\work\\fscs-store-a.json",fscs::profiles::Repository::serialize(st,{})},
+        {"\\work\\fscs-targets-v1-"+id+".json",bytes("targets.json")}};
+    const auto raw=[](const json& a) {
+        SdkPose result;
+        result.x=a[0].get<double>();result.y=a[1].get<double>();result.z=a[2].get<double>();
+        result.pitchDeg=a[3].get<double>();result.bankDeg=a[4].get<double>();result.headingDeg=a[5].get<double>();
+        result.fovRad=a[6].get<double>()*fscs::core::kDegToRad;
+        return result;
+    };
+    const auto& before=source.at("before");
+    const auto pilot=raw(before.at("pose3"));
+    const auto start=[&](ModuleRig& m) {
+        m.camera.nativePilot=fscs::core::Vec3{pilot.x,pilot.y,pilot.z};
+        m.camera.presetBody=raw(before.at("pose1"));
+        m.camera.presetBody->referential=Referential::SimObject;
+        for (const auto& [name,data]:poses.items()) m.camera.presetNames.push_back(name);
+        m.flight(js::str(before,"aircraft"),"12.2.282174.999");
+        m.app.onEvent(be::AircraftTitle{"A310"},m.t);
+    };
+    ModuleRig m(files);
+    start(m);
+    std::size_t seen=0;
+    for (int i=0;i<1000;++i) {
+        be::MotionTelemetry motion;motion.motion.parkingBrake=1;
+        m.app.onEvent(motion,m.t);
+        if(m.app.coordinator().ownership()==Ownership::Acquiring)m.app.onEvent(be::CameraStatus{SdkAvailability::Acquired,false},m.t);
+        if(m.app.coordinator().ownership()==Ownership::Releasing)m.app.onEvent(be::CameraStatus{SdkAvailability::NotAcquired,false},m.t);
+        while(seen<m.camera.calls.size()) {
+            const auto& cmd=m.camera.calls[seen++];
+            if(cmd.starts_with("definition:"))m.camera.presetEye=raw(poses.at(cmd.substr(11)));
+        }
+        m.frame();
+    }
+    ModuleRig reload(m.storage.files);
+    start(reload);
+    reload.frame(50);
+    const std::map<std::string,std::string> named{
+        {"Captain PFD & ND","MIP CPT"},{"FO PFD & ND","MIP FO"},{"Autopilot FCU","FCU"},
+        {"Captain MCDU","MCDU CPT"},{"FO MCDU","MCDU FO"},{"Captain radio","RADIOS CPT"},
+        {"FO radio","RADIOS FO"},{"Thrust levers","THR LVR"},{"Engine panel overview","ECAM"},
+        {"Captain side panel","EFB"},
+        {"Left flaps","FixedOnPlane_Porthole02"},{"Right flaps","FixedOnPlane_Porthole01"}};
+    std::size_t checked=0;
+    for(const auto& cam:doc.at("cameras")) {
+        const auto it=named.find(js::str(cam,"name"));
+        if(it==named.end())continue;
+        reload.panel("ActivateCamera",{{"cameraId",cam["id"]}});
+        if(!checked)reload.app.onEvent(be::CameraStatus{SdkAvailability::Acquired,false},reload.t);
+        reload.frame(65);
+        CHECK(!reload.camera.submitted.empty());
+        const auto& displayed=reload.camera.submitted.back();
+        const auto reference=raw(poses.at(it->second));
+        CHECK_NEAR(displayed.x,reference.x,.001);
+        CHECK_NEAR(displayed.y,reference.y,.001);
+        CHECK_NEAR(displayed.z,reference.z,.001);
+        CHECK_NEAR(displayed.pitchDeg,reference.pitchDeg,.01);
+        CHECK_NEAR(displayed.headingDeg,reference.bankDeg,.01);
+        CHECK_NEAR(displayed.bankDeg,reference.headingDeg,.01);
+        CHECK_NEAR(displayed.fovRad,cam["projection"]["value"].get<double>(),1e-6);
+        ++checked;
+    }
+    CHECK_EQ(checked,named.size());
+    const auto envelope=js::parse(bytes("targets.json"));
+    const auto plan=js::parse(js::str(envelope,"airframe"));
+    const auto& views=js::object(plan,"views");
+    bool saved=false;
+    for(const auto& [name,text]:m.storage.files) if(name.find("fscs-fits-")!=std::string::npos) {
+        const auto data=js::parse(js::str(js::parse(text),"body"));
+        CHECK_EQ(js::object(data,"inferred").size(),std::size_t{10});
+        CHECK_EQ(js::object(data,"native").size(),std::size_t{12});
+        const auto& planned=js::object(data,"planned");
+        CHECK_EQ(planned.size(),std::size_t{24});
+        std::string edited;
+        for(const auto& cam:doc.at("cameras")) {
+            const auto cid=js::str(cam,"id");
+            if(!planned.contains(cid))continue;
+            CHECK(!named.count(js::str(cam,"name")));
+            const auto& v=views.at(cid);
+            const auto& d=planned.at(cid).at("d");
+            const auto& shift=data.at("shift");
+            const auto& base=cam.at("positionMetersFRD");
+            const auto h=js::num(v,"h",0);
+            if(v.contains("station")){
+                const auto side=h>0?1.:-1.;
+                const double clearance=5.287/2-side*(base[1].get<double>()+d[1].get<double>()-shift[1].get<double>()-.53);
+                CHECK(clearance>.14);
+                const double crossing=base[0].get<double>()+d[0].get<double>()-shift[0].get<double>()+
+                    side*clearance/std::tan(h*fscs::core::kDegToRad);
+                CHECK_NEAR(-crossing,js::num(v,"station",0),.00001);
+            }
+            if(js::str(cam,"name")=="Captain primary display")edited=cid;
+            reload.panel("ActivateCamera",{{"cameraId",cid}});
+            reload.frame(65);
+            const auto& out=reload.camera.submitted.back();
+            const auto angles=fromSdk(out,reload.app.coordinator().qualificationState().contract).orientation.toPbh();
+            CHECK_NEAR(angles.headingDeg,h,.01);
+            CHECK_NEAR(angles.pitchDeg,js::num(v,"p",0),.01);
+            CHECK_NEAR(angles.bankDeg,0.,.01);
+        }
+        CHECK(!edited.empty());
+        // Simulate an existing v2 sweep and an edit saved before installation.
+        auto old=data;
+        old.erase("planned");
+        old.erase("planVersion");
+        const auto body=js::dump(old);
+        auto prior=m.storage.files;
+        prior[name]=js::dump({{"body",body},{"crc",js::crc32(body)}});
+        for(auto& cam:doc["cameras"])if(cam["id"]==edited)cam["positionMetersFRD"][0]=.313;
+        st.profiles[id].current=doc;
+        prior["\\work\\fscs-store-a.json"]=fscs::profiles::Repository::serialize(st,{});
+        ModuleRig upgrade(prior);
+        start(upgrade);
+        upgrade.frame(100);
+        const auto migrated=js::parse(js::str(js::parse(upgrade.storage.files.at(name)),"body"));
+        CHECK_EQ(js::object(migrated,"planned").size(),std::size_t{23});
+        CHECK(!js::object(migrated,"planned").contains(edited));
+        CHECK(js::object(migrated,"kept").contains(edited));
+        CHECK(js::object(migrated,"native")==js::object(data,"native"));
+        for(const auto& cmd:upgrade.camera.calls)CHECK(!cmd.starts_with("definition:"));
+        saved=true;
+    }
+    CHECK(saved);
 }
