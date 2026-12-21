@@ -15,7 +15,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${PROJECT_SOURCE
 # The module libraries are linked into a shared plugin.
 set_target_properties(fscs_core fscs_profiles fscs_protocol fscs_modulelib PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
-add_library(xpcs_plugin MODULE plugin_main.cpp xp_airports.cpp xp_camera.cpp xp_mouse.cpp xp_panels.cpp xp_storage.cpp
+add_library(xpcs_plugin MODULE plugin_main.cpp xp_airports.cpp xp_camera.cpp xp_keys.cpp xp_mouse.cpp xp_panels.cpp xp_storage.cpp
     xp_traffic.cpp xp_key_bindings.cpp)
 find_package(Threads REQUIRED)  # the apt.dat index runs on a worker thread
 find_program(FSCS_NODE node REQUIRED)
@@ -41,7 +41,8 @@ target_compile_definitions(xpcs_plugin PRIVATE XPCS_VERSION="${XPCS_VERSION}"
 set(XPCS_PLUGIN_DIR "${CMAKE_BINARY_DIR}/XPCameraStudio")
 if(WIN32)
     target_compile_definitions(xpcs_plugin PRIVATE IBM=1)
-    target_link_libraries(xpcs_plugin PRIVATE "${FSCS_XPSDK_DIR}/Libraries/Win/XPLM_64.lib" shell32)
+    target_sources(xpcs_plugin PRIVATE xp_window_wheel.cpp)
+    target_link_libraries(xpcs_plugin PRIVATE "${FSCS_XPSDK_DIR}/Libraries/Win/XPLM_64.lib" shell32 comctl32)
     set(XPCS_PLATFORM_DIR win_x64)
 elseif(APPLE)
     message(FATAL_ERROR "Mac builds come later: add the SDK frameworks to third_party/XPSDK first")
@@ -104,7 +105,7 @@ add_executable(xpcs_xcamera_convert ../../tools/xcamera_convert.cpp xp_storage.c
 target_link_libraries(xpcs_xcamera_convert PRIVATE fscs_profiles fscs_json)
 target_include_directories(xpcs_xcamera_convert PRIVATE .)
 
-add_executable(xpcs_key_tests tests/test_key_bindings.cpp ../../tests/main.cpp xp_key_bindings.cpp)
+add_executable(xpcs_key_tests tests/test_key_bindings.cpp tests/test_wheel.cpp ../../tests/main.cpp xp_key_bindings.cpp)
 target_link_libraries(xpcs_key_tests PRIVATE fscs_json)
 target_include_directories(xpcs_key_tests PRIVATE . ../../tests)
 add_test(NAME xpcs_key_tests COMMAND xpcs_key_tests)

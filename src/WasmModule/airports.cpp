@@ -85,7 +85,7 @@ void ModuleApp::updateAirportAuto(double now) {
  if(cam->id!=autoCameraId_){autoCameraId_=cam->id;lastAutoSwitch_=now;return;}
  if(autoMouseDown_){lastAutoSwitch_=now;return;}
  if(!simRunning_||paused_||coord_.gameControlled()||!position_.valid()||now-positionAt_>2||now-lastAutoCheck_<.5||now-lastAutoSwitch_<3)return;
- for(const auto& [id,inst]:instances_)if(!inst.lapsed&&inst.visible&&inst.pointerOver)return;
+ if(pointerOverPanel())return;
  lastAutoCheck_=now;
  auto distance=[&](const profiles::CameraEntry& c){return profiles::airport::local(position_,profiles::airport::world({c.originLat,c.originLon,c.originAltitude},c.pose.positionFRD)).length();};
  const bool currentAirport=cam->mode==profiles::CameraMode::Airport;

@@ -522,6 +522,27 @@ TEST_CASE("bindings: defaults parse; definitions are validated; duplicates dropp
     CHECK_EQ(parseBindings(doc).problems.size(), std::size_t{1});
 }
 
+TEST_CASE("settings: wheel zoom migrates older settings and bounds the two controls independently") {
+    const auto defaults = defaultSettingsDocument()["host"];
+    CHECK_EQ(defaults["wheelZoomPercent"], 12);
+    CHECK_EQ(defaults["wheelZoomSmoothingMs"], 150);
+    json doc{{"host", {{"mouseSensitivity", 2.5}, {"mouseSmoothingMs", 0}}}};
+    const auto old = parseHostSettings(doc);
+    CHECK_NEAR(old.wheelZoomPercent, 12, 1e-9);
+    CHECK_NEAR(old.wheelZoomSmoothingMs, 150, 1e-9);
+    doc["host"]["wheelZoomPercent"] = 99;
+    doc["host"]["wheelZoomSmoothingMs"] = -10;
+    const auto fast = normalizeSettings(doc);
+    CHECK_EQ(fast["host"]["wheelZoomPercent"], 40);
+    CHECK_EQ(fast["host"]["wheelZoomSmoothingMs"], 0);
+    CHECK_EQ(fast["host"]["mouseSensitivity"], 2.5);
+    doc["host"]["wheelZoomPercent"] = -1;
+    doc["host"]["wheelZoomSmoothingMs"] = 900;
+    const auto slow = parseHostSettings(normalizeSettings(doc));
+    CHECK_NEAR(slow.wheelZoomPercent, 1, 1e-9);
+    CHECK_NEAR(slow.wheelZoomSmoothingMs, 500, 1e-9);
+}
+
 TEST_CASE("settings: normalisation clamps and fills defaults") {
     json s{{"ui", {{"theme", "neon"}, {"precision", "coarse"}}}, {"host", {{"lookSpeedDegPerSec", 9999}}}};
     json n = normalizeSettings(s);

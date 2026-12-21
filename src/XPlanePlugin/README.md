@@ -26,6 +26,37 @@ The result is `build-xp/XPCameraStudio/` with `win_x64/XPCameraStudio.xpl` and `
 - Profiles are saved in `X-Plane 12/Output/preferences/XPCameraStudio`. Log lines start with `XP Camera Studio:`
   in `X-Plane 12/Log.txt`.
 
+## Keys and the mouse wheel
+
+The profile's keyboard bindings work as in MSFS: W A S D move, Q / E move up and down, Shift moves faster, the arrow
+keys look, and the Ctrl + Alt shortcuts select views and modes. A key sniffer (`xp_keys.cpp`) reads them before the windows, so
+they work even when a click has left a panel with the keyboard; a focused text field of a panel, or another plugin's
+window with the keyboard, keeps its typing. Plain keys are taken from X-Plane only while XP Camera Studio shows one of
+its cameras; Ctrl / Alt chords at any time.
+
+With a Studio camera active, scroll up to zoom in or down to zoom out. In **Settings → Movement**, adjust
+**Mouse wheel zoom speed** (1–40% magnification per click, default 12%) and **Mouse wheel zoom smoothing** (0–500 ms,
+default 150 ms). Higher smoothing values make the transition more gradual. Set it to 0 for instant zoom.
+Changes apply immediately across Studio cameras. Use **Save all changes** (Ctrl+S) to keep them across sessions.
+**Restore wheel defaults** resets just these two controls.
+
+Recenter restores the saved framing. In the cockpit, hold Alt while scrolling to turn a knob under the pointer.
+Release Camera gives the wheel back to X-Plane.
+
+On Windows, the plugin accepts partial wheel clicks directly from the active X-Plane window while the pointer
+is over the flight view. It combines movement within one frame and applies it on the next camera update.
+The normal X-Plane wheel callback remains available when direct input is unavailable.
+
+X-Plane's own view commands (`sim/general/zoom_in` / `zoom_out`, `forward`, `backward`, `left`,
+`right`, `up`, `down` and their `_fast` / `_slow` forms) zoom and move the module's camera while it shows one, so the
+keys and buttons set for them in X-Plane keep working.
+
+For troubleshooting, check `Log.txt` for `XP Camera Studio: wheel` after scrolling stops. The first 40 gestures
+show the active view, whether Windows input attached, whether the pointer reached the flight overlay,
+how many messages Windows saw, how many Studio handled directly, and how many reached the SDK callback.
+Motion is signed in units of 1/120 of a click, followed by the before and after field of view in degrees.
+The first 60 input and view status messages also appear under `XP Camera Studio: input:`.
+
 ## Commands
 
 Every binding action is an X-Plane command, for X-Plane's keyboard and joystick settings. Held actions last while

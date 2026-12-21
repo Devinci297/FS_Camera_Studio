@@ -215,7 +215,8 @@ void XPCamera::writeHead() {
     for (int i = 0; i < 6; ++i)
         if (head_[i] && std::isfinite(values[i])) XPLMSetDataf(head_[i], values[i]);
     const double fovDeg = p.fovRad * core::kRadToDeg;
-    if (fov_ && std::isfinite(fovDeg) && fovDeg > 1 && fovDeg < 170 && std::abs(getf(fov_) - fovDeg) > 0.01)
+    // A high-resolution wheel can move the first frame by less than 0.01 degrees.
+    if (fov_ && std::isfinite(fovDeg) && fovDeg > 1 && fovDeg < 170 && std::abs(getf(fov_) - fovDeg) > 0.0001)
         XPLMSetDataf(fov_, static_cast<float>(fovDeg));
 }
 

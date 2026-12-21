@@ -277,6 +277,13 @@ void ModuleApp::onEvent(const BackendEvent& ev, double now) {
         const auto before = router_.manualInput();
         for (const auto& a : router_.onInput(in->index, in->down, in->value)) {
             if (a.pulse && (paused_ || !simRunning_)) continue;
+            if (a.pulse && in->wheelClicks) {
+                if (coord_.wheelZoom(a.action, in->wheelClicks)) {
+                    lastAutoSwitch_ = now;
+                    if (cinematicOn_) cinematic_.manualInput(now);
+                }
+                continue;
+            }
             coord_.onAction(a, now);
         }
         const auto after = router_.manualInput();
@@ -520,10 +527,21 @@ void ModuleApp::send(const json& message) {
         services_.sendToPanels(piece);
 }
 
-void ModuleApp::updateMouseBlock() {
-    coord_.setMouseInputBlocked(std::any_of(instances_.begin(), instances_.end(), [](const auto& kv) {
+void ModuleApp::setHostPanelInput(bool pointerOver, bool typing, double now) {
+    hostPointerOver_ = pointerOver;
+    updateMouseBlock();
+    for (const auto& e : router_.setTextFocus(typing)) coord_.onAction(e, now);
+}
+
+bool ModuleApp::pointerOverPanel() const {
+    if (hostPointerOver_.has_value()) return *hostPointerOver_;
+    return std::any_of(instances_.begin(), instances_.end(), [](const auto& kv) {
         return kv.second.pointerOver && kv.second.visible && !kv.second.lapsed;
-    }));
+    });
+}
+
+void ModuleApp::updateMouseBlock() {
+    coord_.setMouseInputBlocked(pointerOverPanel());
 }
 
 bool ModuleApp::anyVisibleLease() const {
@@ -747,6 +765,7 @@ void ModuleApp::handle(const Command& c, double now) {
         return reply(c, AckStatus::Completed);
     }
     if (a == "PointerOverPanel") {
+        if (hostPointerOver_.has_value()) return reply(c, AckStatus::Completed);
         const auto it = instances_.find(c.uiInstanceId);
         if (it != instances_.end()) it->second.pointerOver = js::boolean(p, "over", false);
         if (js::boolean(p, "cancelDrag", false)) coord_.cancelMouseDrag();
@@ -754,6 +773,7 @@ void ModuleApp::handle(const Command& c, double now) {
         return reply(c, AckStatus::Completed);
     }
     if (a == "TextFocus") {
+        if (hostPointerOver_.has_value()) return reply(c, AckStatus::Completed);
         for (const auto& e : router_.setTextFocus(js::boolean(p, "focused", false))) coord_.onAction(e, now);
         return reply(c, AckStatus::Completed);
     }

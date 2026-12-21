@@ -23,7 +23,7 @@ def start(title,subtitle,sim='MSFS 2024'):
  c.setFillColor(colors.HexColor('#67dbc5'));c.setFont('Helvetica-Bold',10);c.drawString(38,H-29,'FS CAMERA STUDIO  /  '+sim)
  c.setFillColor(colors.white);c.setFont('Helvetica-Bold',24);c.drawString(38,H-62,title)
  c.setFont('Helvetica',10);c.drawString(38,H-83,subtitle)
- c.setFillColor(GRAY);c.setFont('Helvetica',8);c.drawString(38,23,'Version 0.7.0  |  December 2026');c.drawRightString(W-38,23,str(page))
+ c.setFillColor(GRAY);c.setFont('Helvetica',8);c.drawString(38,23,'Version '+(ROOT/'VERSION').read_text().strip()+'  |  December 2026');c.drawRightString(W-38,23,str(page))
  c.bookmarkPage('page'+str(page));c.addOutlineEntry(title,'page'+str(page),0)
  y=H-126
 def text(value,caption=False):
@@ -79,6 +79,8 @@ for key,label,x,dy in keys:
  c.setFillColor(GRAY);c.setFont('Helvetica',9);c.drawCentredString(x+24,top+dy-54,label)
 y=top-136
 text('<b>W/S</b> travel forward/back along the view; <b>A/D</b> strafe. <b>Q</b> raises and <b>E</b> lowers the camera vertically. Hold <b>Shift</b> for faster movement. Settings > Move speed sets the base speed; Fine uses 0.1x, Normal 1x and Coarse 10x.')
+heading('Mouse wheel zoom in X-Plane')
+text('Select a Studio camera and scroll over the flight view. In <b>Settings > Movement</b>, adjust zoom speed (1-40% per click) and smoothing (0-500 ms). Defaults are 12% and 150 ms. Set smoothing to 0 for immediate zoom. Use <b>Save all changes</b> to keep these settings. Hold Alt while scrolling over a cockpit knob to turn it.')
 heading('Right-drag mouse look')
 text('Hold right-click and drag over the simulator scene. The Mouse look button opens sensitivity, smoothing and per-camera options. A larger smoothing value eases the movement more; sensitivity changes how far the view turns for the same drag.')
 text('<b>Keep look:</b> retain the adjusted direction after releasing the button.<br/><b>Return to saved:</b> return to the camera\'s saved direction after release.<br/><b>Remember temporary mouse look:</b> choose whether the offset is remembered when revisiting the camera. This is separate from the release behavior.')

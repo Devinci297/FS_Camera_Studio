@@ -4415,7 +4415,7 @@
       $('mc-binding-status').hidden = true; $('mc-binding-kind').hidden = true;
       $('mc-binding-status').value = 'all'; $('mc-binding-kind').value = 'all';
       const intro = $('mc-page-bindings').querySelector('.mc-page-header p');
-      if (intro) intro.textContent = 'Each action is an X-Plane command. Use Assign key on a camera view to apply its shortcut after X-Plane exits. Other keys and controller buttons are set in X-Plane Settings > Keyboard or Joystick; search for xpcs.';
+      if (intro) intro.textContent = 'While Camera Studio shows a camera, W A S D, Q / E, Shift, the arrow keys and the Ctrl + Alt shortcuts work as in MSFS, and the mouse wheel zooms (in the cockpit, hold Alt to turn a knob with the wheel instead). Each action is also an X-Plane command. Use Assign key on a camera view to apply its shortcut after X-Plane exits. Other keys and controller buttons are set in X-Plane Settings > Keyboard or Joystick; search for xpcs.';
       $('mc-binding-search').placeholder = 'Search actions, cameras or commands';
       if (!$('mc-binding-result').textContent || $('mc-binding-result').textContent === 'Select an assignment, then test it.') setBindingResult('Copy a command, then find it in X-Plane\'s Keyboard or Joystick settings to give it a key or button. Remove the same shortcut from any conflicting command there.');
     } else if (!$('mc-binding-kind').querySelector('[value="simZoom"]')) {
@@ -5718,12 +5718,68 @@
     $('mc-airport-autozoom-status').textContent=!zoomEnabled?'Auto zoom is off. Your manual zoom is used.':tracking==='off'?'Auto zoom is waiting: enable aircraft tracking in the Tracking section.':'Auto zoom follows aircraft distance within these limits. Right-drag temporarily pauses it; turn it off to use manual zoom.';
     $$('#mc-airport-defaults-content input[data-category],#mc-global-tracking-settings input[data-category]').forEach(input=>{if(document.activeElement!==input)input.value=String((host.airportCategoryHeights||{})[input.dataset.category]==null?input.dataset.fallback:host.airportCategoryHeights[input.dataset.category]);});
   }
+  const wheelSettings = [
+    { id:'wheel-speed', key:'wheelZoomPercent', label:'Mouse wheel zoom speed', help:'Magnification per click', unit:'%', min:1, max:40, step:1, fallback:12 },
+    { id:'wheel-smoothing', key:'wheelZoomSmoothingMs', label:'Mouse wheel zoom smoothing', help:'Higher values ease in more slowly. Set to 0 for instant zoom.', unit:'ms', min:0, max:500, step:10, fallback:150 }
+  ];
+  function renderWheelSettings() {
+    if (!XPLANE) return;
+    if (!$('mc-wheel-zoom')) {
+      const group = make('section');
+      group.id = 'mc-wheel-zoom';
+      group.setAttribute('aria-label', 'Mouse wheel zoom');
+      const save = () => {
+        queueOps([{op:'setSettings', settings:S.working.settings}], true);
+        renderWheelSettings();
+      };
+      wheelSettings.forEach(({id, key, label, help, unit, min, max, step}) => {
+        const row = make('div', undefined, 'mc-inline-field');
+        const copy = add(make('span', label + ' '), make('small', help));
+        const slider = make('input'), number = make('input');
+        Object.assign(slider, {id:'mc-setting-'+id, type:'range', min, max, step});
+        Object.assign(number, {id:slider.id+'-value', type:'number', min, max, step});
+        slider.setAttribute('aria-label', label);
+        number.setAttribute('aria-label', label + ' (' + unit + ')');
+        slider.addEventListener('input', () => {
+          S.working.settings.host[key] = Number(slider.value);
+          save();
+        });
+        number.addEventListener('change', () => {
+          if (!number.value || !Number.isFinite(number.valueAsNumber)) {
+            number.value = slider.value;
+            return;
+          }
+          slider.value = number.value;  // Apply the same limits and step as dragging.
+          number.value = slider.value;
+          S.working.settings.host[key] = Number(slider.value);
+          save();
+        });
+        add(row, copy, slider, add(make('span', undefined, 'mc-unit'), number, unit));
+        group.appendChild(row);
+      });
+      const reset = button('Restore wheel defaults', () => {
+        wheelSettings.forEach(({key, fallback}) => { S.working.settings.host[key] = fallback; });
+        save();
+      }, 'mc-secondary');
+      reset.id = 'mc-wheel-defaults';
+      group.appendChild(reset);
+      $('mc-setting-precision').closest('.mc-inline-field').after(group);
+    }
+    wheelSettings.forEach(({id, key, unit, fallback}) => {
+      const slider = $('mc-setting-'+id), number = $(slider.id+'-value');
+      const value = S.working.settings.host[key];
+      slider.value = String(value == null ? fallback : value);
+      slider.setAttribute('aria-valuetext', slider.value === '0' ? 'Instant' : slider.value + ' ' + unit);
+      if (document.activeElement !== number) number.value = slider.value;
+    });
+  }
   function renderSettingsLayout() {
     const page=$('mc-page-settings');
     if(!$('mc-settings-navigation')) {
       const source=page.querySelector('.mc-settings-section'),layout=make('div',undefined,'mc-settings-layout'),nav=make('nav',undefined,'mc-settings-navigation'),content=make('div',undefined,'mc-settings-content');
       nav.id='mc-settings-navigation';nav.setAttribute('aria-label','Settings sections');source.before(layout);add(layout,nav,content);
       const descriptions={appearance:'Panel appearance and quick access.',movement:'Mouse look, keyboard movement and camera precision.',tracking:'Shared controls for every aircraft and profile.',airport:'Shared airport defaults. Individual cameras can override these values.',updates:'Version, updates and troubleshooting.'};
+      if (XPLANE) descriptions.movement = 'Wheel zoom, mouse look, keyboard movement and camera precision.';
       [['appearance','Appearance'],['movement','Movement'],['tracking','Tracking'],['airport','Airport defaults'],['updates','Saving & updates']].forEach(([key,label])=>{
         const pane=make('section',undefined,'mc-settings-pane');pane.id='mc-settings-section-'+key;pane.setAttribute('aria-labelledby','mc-settings-link-'+key);
         add(pane,make('h4',label,'mc-settings-heading'),make('p',descriptions[key],'mc-note'));
@@ -5818,6 +5874,7 @@
     renderMainOpacitySettings();
     renderGlobalTrackingSettings();
     renderSettingsLayout();
+    renderWheelSettings();
     renderCinematicSettings();
     renderSpottingSettings();
     renderGamepadSettings();

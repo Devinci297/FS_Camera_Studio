@@ -279,14 +279,16 @@ json defaultSettingsDocument() {
             {"ui", {{"shortcuts", true}, {"contrast", false}, {"backups", true}, {"remember", true}, {"precision", "normal"},
                     {"theme", "dark"}, {"reducedMotion", false}, {"miniEnabled", true}, {"miniHover", true}, {"miniPinned", false}, {"miniOpacity", 0.65}, {"mainOpacity", 1.0}, {"nameDisplay", "both"}}},
             {"host", {{"allowUnqualifiedAdapter", false}, {"lookSpeedDegPerSec", 60.0}, {"moveSpeedMetersPerSec", 0.5}, {"airportRadiusNm", 25.0}, {"mouseSensitivity", 1.0}, {"mouseSmoothingMs", 55.0}, {"mouseLookEnabled", true}, {"mouseInvertY", false}, {"globalHeadTrackingEnabled", false}, {"globalAircraftTracking", "both"}, {"airportTrackingHorizonGuard", true}, {"airportAutoZoomEnabled", false}, {"airportAutoZoomFrameMeters", 40.0}, {"airportAutoZoomMinFovDeg", 10.0}, {"airportAutoZoomMaxFovDeg", 90.0}, {"airportAutoZoomResponseSeconds", 1.0}, {"airportCategoryHeights", {{"runways",3.0},{"gates",3.0},{"apron",3.0},{"taxi",3.0},{"tower",35.0}}}, {"airportAutoGenerate", true}, {"binocularsFovDeg", 10.0}}}};
-    const HostSettings cinematic;
-    doc["host"].update({{"cinematicMinSeconds", cinematic.cinematicMinSeconds}, {"cinematicMaxSeconds", cinematic.cinematicMaxSeconds},
-                        {"cinematicCockpitWeight", cinematic.cinematicCockpitWeight}, {"cinematicCuts", cinematic.cinematicCuts},
-                        {"cinematicDrift", cinematic.cinematicDrift}});
-    doc["host"].update({{"spottingRadiusNm", cinematic.spottingRadiusNm}, {"autoSpotHoldSeconds", cinematic.autoSpotHoldSeconds}});
+    const HostSettings defaults;
+    doc["host"].update({{"wheelZoomPercent", defaults.wheelZoomPercent},
+                        {"wheelZoomSmoothingMs", defaults.wheelZoomSmoothingMs}});
+    doc["host"].update({{"cinematicMinSeconds", defaults.cinematicMinSeconds}, {"cinematicMaxSeconds", defaults.cinematicMaxSeconds},
+                        {"cinematicCockpitWeight", defaults.cinematicCockpitWeight}, {"cinematicCuts", defaults.cinematicCuts},
+                        {"cinematicDrift", defaults.cinematicDrift}});
+    doc["host"].update({{"spottingRadiusNm", defaults.spottingRadiusNm}, {"autoSpotHoldSeconds", defaults.autoSpotHoldSeconds}});
     doc["host"]["spottingSpots"] = json::array();
-    doc["host"].update({{"gamepadSticksEnabled", cinematic.gamepadSticksEnabled}, {"gamepadBlocksAircraft", cinematic.gamepadBlocksAircraft},
-                        {"gamepadDeadzone", cinematic.gamepadDeadzone}, {"gamepadAxes", json::array()}});
+    doc["host"].update({{"gamepadSticksEnabled", defaults.gamepadSticksEnabled}, {"gamepadBlocksAircraft", defaults.gamepadBlocksAircraft},
+                        {"gamepadDeadzone", defaults.gamepadDeadzone}, {"gamepadAxes", json::array()}});
     return doc;
 }
 
@@ -446,6 +448,7 @@ json normalizeSettings(const json& doc) {
     out["host"] = {{"allowUnqualifiedAdapter", h.allowUnqualifiedAdapter}, {"lookSpeedDegPerSec", h.lookSpeedDegPerSec},
                    {"moveSpeedMetersPerSec", h.moveSpeedMetersPerSec}, {"airportRadiusNm", h.airportRadiusNm}, {"mouseSensitivity", h.mouseSensitivity},
                    {"mouseSmoothingMs", h.mouseSmoothingMs}, {"mouseLookEnabled", h.mouseLookEnabled}, {"mouseInvertY", h.mouseInvertY},
+                   {"wheelZoomPercent", h.wheelZoomPercent}, {"wheelZoomSmoothingMs", h.wheelZoomSmoothingMs},
                    {"globalHeadTrackingEnabled", h.globalHeadTrackingEnabled}, {"globalAircraftTracking", h.globalAircraftTracking},
                    {"airportTrackingHorizonGuard", h.airportTrackingHorizonGuard},
                    {"airportAutoZoomEnabled", h.airportAutoZoomEnabled}, {"airportAutoZoomFrameMeters", h.airportAutoZoomFrameMeters},
@@ -471,6 +474,8 @@ HostSettings parseHostSettings(const json& doc) {
     s.airportRadiusNm=std::clamp(js::num(host,"airportRadiusNm",25),5.0,100.0);
     s.mouseSensitivity = std::clamp(js::num(host, "mouseSensitivity", 1.0), 0.1, 4.0);
     s.mouseSmoothingMs = std::clamp(js::num(host, "mouseSmoothingMs", 55.0), 0.0, 250.0);
+    s.wheelZoomPercent = std::clamp(js::num(host, "wheelZoomPercent", s.wheelZoomPercent), 1.0, 40.0);
+    s.wheelZoomSmoothingMs = std::clamp(js::num(host, "wheelZoomSmoothingMs", s.wheelZoomSmoothingMs), 0.0, 500.0);
     s.mouseLookEnabled = js::boolean(host, "mouseLookEnabled", true);
     s.globalHeadTrackingEnabled = js::boolean(host, "globalHeadTrackingEnabled", false);
     const auto aircraftTracking = js::str(host,"globalAircraftTracking","both");

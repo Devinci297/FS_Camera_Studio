@@ -1,6 +1,6 @@
 # FS Camera Studio
 
-**Version 0.7.0** · Matching [installed airliner profiles](doc/installed-airliners.md) open automatically. Their instrument and passenger window targets calibrate on first load. In MSFS, stay in the default Pilot view with the aircraft parked and the parking brake set while the add-on checks native views. X-Plane uses aircraft geometry without cycling views.
+**Version 0.7.1** · Matching [installed airliner profiles](doc/installed-airliners.md) open automatically. Their instrument and passenger window targets calibrate on first load. In MSFS, stay in the default Pilot view with the aircraft parked and the parking brake set while the add-on checks native views. X-Plane uses aircraft geometry without cycling views.
 
 Open **Auto cameras** to generate additional cockpit, instrument and exterior views for the loaded aircraft.
 The [airliner library](doc/airliner-profiles.md) includes 188 editable profiles based on published aircraft dimensions. Review the selected type and choose views to save in a new profile or the current draft.
@@ -15,11 +15,11 @@ toolbar or menu, with a mini control panel at the bottom of the screen. The X-Pl
 Windows x64. Built with MSFS SDK 1.8.2. XP Camera Studio requires X-Plane 12.4.4 or newer.
 One installer supports either simulator or both. The X-Plane ZIP also supports manual installation.
 
-[Download 0.7.0](https://github.com/Devinci297/FS_Camera_Studio/releases/tag/v0.7.0)
+[Download 0.7.1](https://github.com/Devinci297/FS_Camera_Studio/releases/tag/v0.7.1)
 for the Windows installer, illustrated manual, X-Plane plugin and checksums.
 
-See the [release notes](doc/releases/0.7.0.md) and
-[validation record](doc/test-evidence/2026-12-16-v0.7.0.md) for automated checks, live acceptance and known limits.
+See the [release notes](doc/releases/0.7.1.md) and
+[validation record](doc/test-evidence/2026-12-21-v0.7.1.md) for automated checks, live acceptance and known limits.
 Aircraft-specific camera poses and controller setups can still need adjustment; see
 [`doc/qualification.md`](doc/qualification.md).
 
@@ -113,6 +113,9 @@ XPCameraStudio.xpl — X-Plane plugin, run from a flight loop
 
 Everything above works the same in X-Plane, with these differences:
 
+* **Mouse wheel zoom** works in cockpit and exterior Studio views. In **Settings → Movement**, choose a speed
+  from 1–40% per click and smoothing from 0–500 ms. Choose 0 ms for instant zoom. Save with **Ctrl+S**.
+  In the cockpit, hold **Alt** while scrolling to turn a knob.
 * **Opening it:** Plugins > XP Camera Studio > Editor / Mini panel, or the commands `xpcs/toggle_editor` and
   `xpcs/toggle_mini`. The editor can be popped out to its own window; the mini panel shows on hover at the bottom.
 * **Bindings are X-Plane commands.** Every action is an `xpcs/` command (`xpcs/view_1` to `xpcs/view_30`,
@@ -150,20 +153,21 @@ See [updates](doc/automatic-updates.md).
 Close MSFS before installing an update. Saved airport cameras load automatically within the configured radius
 (25 NM by default); other airports get a temporary set until you save it. Auto switch is a separate viewpoint control.
 
-### Build release 0.7.0
+### Build release 0.7.1
 
 Use Node 22.2 or newer for generating the bundled aircraft library. The staging script verifies the previously compiled toolbar definitions and rebuilds both panel pages and the package inventory. Use a fresh build directory.
 
 ```powershell
-tools/build.ps1 -ModuleOnly -OutputDirectory build/wasm/release-0.7.0
-tools/package.ps1 -SkipAircraftStudy -ProjectDirectory build/release/0.7.0/project -Wasm build/wasm/release-0.7.0/FSCameraStudio.wasm
+tools/build.ps1 -ModuleOnly -OutputDirectory build/wasm/release-0.7.1
+tools/package.ps1 -SkipAircraftStudy -ProjectDirectory build/release/0.7.1/project -Wasm build/wasm/release-0.7.1/FSCameraStudio.wasm
 python tools/diagnostics/stage-fleet-release.py
 cmake -S . -B build-xp -DFSCS_BUILD_XPLANE=ON
 cmake --build build-xp --config Release --target xpcs_plugin fscs_tests
 python tools/build-manual.py
 python tools/build-installer.py --xplane build-xp/XPCameraStudio
 python tools/build-installer.py --test-harness --xplane build-xp/XPCameraStudio
-python tools/test-installer.py --test-harness --version 0.7.0
+python tools/test-installer.py --test-harness --version 0.7.1
+python tools/package-xp-release.py
 ```
 
 Install ReportLab for manual generation and obtain Inno Setup with `tools/get-installer-compiler.ps1`.

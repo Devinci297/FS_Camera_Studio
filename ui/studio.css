@@ -129,6 +129,11 @@
 #mc-sim .mc-settings-navigation button[aria-current=page]{border-color:var(--studio-edge);background:var(--mc-active);color:var(--mc-accent)}
 #mc-sim .mc-settings-pane{background:var(--studio-surface);border:1px solid var(--mc-line);border-radius:12px;padding:16px 20px}
 #mc-sim .mc-settings-pane .mc-inline-field,#mc-sim .mc-settings-pane .mc-switch-row{padding:11px 0;min-height:52px}
+#mc-sim #mc-wheel-zoom{padding-bottom:12px;border-bottom:1px solid var(--mc-line)}
+#mc-sim #mc-wheel-zoom .mc-inline-field{border:0;gap:12px}
+#mc-sim #mc-wheel-zoom input[type=range]{flex:1;min-width:84px;max-width:260px}
+#mc-sim #mc-wheel-zoom input[type=number]{width:72px;font-variant-numeric:tabular-nums}
+#mc-sim #mc-wheel-zoom .mc-unit{width:100px}
 #mc-sim .mc-dialog{border-color:var(--studio-edge);box-shadow:0 16px 60px #0006}
 #mc-sim .mc-dialog-head h3{font-weight:650;letter-spacing:-.02em}
 #mc-sim .mc-context-shade .mc-dialog-body button:hover{background:var(--mc-active);color:var(--mc-accent)}

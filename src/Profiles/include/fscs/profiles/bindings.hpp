@@ -95,6 +95,9 @@ struct HostSettings {
     double airportRadiusNm = 25;
     double mouseSensitivity = 1.0;
     double mouseSmoothingMs = 55.0;
+    // X-Plane physical wheel. Magnification per detent and approximate time to reach 95% of the step.
+    double wheelZoomPercent = 12.0;
+    double wheelZoomSmoothingMs = 150.0;
     bool mouseLookEnabled = true;
     bool globalHeadTrackingEnabled = false;
     std::string globalAircraftTracking = "both";

@@ -144,12 +144,24 @@ bool PanelWindows::visible(Surface s) const { return wins_[s].id && wins_[s].wan
 
 bool PanelWindows::shown(Surface s) const { return wins_[s].id && XPLMGetWindowIsVisible(wins_[s].id); }
 
+bool PanelWindows::covers(int x, int y) const {
+    for (const auto& w : wins_) {
+        if (!w.id || !XPLMGetWindowIsVisible(w.id) || XPLMWindowIsPoppedOut(w.id)) continue;
+        int left, top, right, bottom;
+        XPLMGetWindowGeometry(w.id, &left, &top, &right, &bottom);
+        if (x >= left && x <= right && y >= bottom && y <= top) return true;
+    }
+    return false;
+}
+
 void PanelWindows::keyboard(Surface s, bool focused) {
     const XPLMWindowID id = wins_[s].id;
     if (!id) return;
     if (focused) XPLMTakeKeyboardFocus(id);
     else if (XPLMHasKeyboardFocus(id)) XPLMTakeKeyboardFocus(nullptr);
 }
+
+bool PanelWindows::hasKeyboard(Surface s) const { return wins_[s].id && XPLMHasKeyboardFocus(wins_[s].id); }
 
 void PanelWindows::fitHeight(Surface s, int height) {
     const XPLMWindowID id = wins_[s].id;

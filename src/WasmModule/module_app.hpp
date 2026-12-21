@@ -34,6 +34,8 @@ public:
               std::string appVersion);
 
     void start(double now);
+    // Hosts with native panel hit testing supply current input ownership before dispatch.
+    void setHostPanelInput(bool pointerOver, bool typing, double now);
     void onEvent(const BackendEvent& ev, double now);
     void update(double now);
     void shutdown(double now);
@@ -105,6 +107,7 @@ private:
     void broadcastSnapshot(const std::string& to = {});
     json snapshot() const;
     bool anyVisibleLease() const;
+    bool pointerOverPanel() const;
     void updateMouseBlock();
 
     // Coordinator bridge
@@ -226,6 +229,7 @@ private:
     std::deque<std::pair<profiles::CommitRequest, PendingCommit>> commitQueue_;
 
     std::map<std::string, Instance> instances_;
+    std::optional<bool> hostPointerOver_;
     std::map<std::string, Gesture> gestures_;
     std::map<std::string, json> pendingState_;
     double lastFlush_ = 0;

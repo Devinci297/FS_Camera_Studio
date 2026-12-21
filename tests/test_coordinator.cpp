@@ -545,6 +545,115 @@ TEST_CASE("coordinator: wheel zoom clamps without windup and ignores blocked or 
     r.c.onAction(in,r.t); CHECK_NEAR(r.c.engine().look().fovDeltaRad,held,1e-9);
 }
 
+TEST_CASE("coordinator: physical wheel eases by magnification across frame rates and reverses cleanly") {
+    double reference = 0;
+    for (const int hz : {30, 60, 120}) {
+        Rig r; r.connect(); r.activate(r.pilot); r.grant(); r.advance(.02);
+        const auto fov = [&] { return r.backend.submitted.back().fovRad; };
+        const double start = fov();
+        const double target = 2 * std::atan(std::tan(start / 2) / std::pow(1.12, 3));
+        CHECK(r.c.wheelZoom(Action::ZoomIn, 3));
+        double last = start;
+        for (int i = 0; i < hz / 10; ++i) {
+            r.advance(1. / hz);
+            CHECK(fov() < last && fov() > target);
+            last = fov();
+        }
+        if (hz == 30) reference = fov();
+        CHECK_NEAR(fov(), reference, 1e-9);
+        r.advance(1. / hz, hz / 2);
+        CHECK_NEAR(fov(), target, 1e-8);
+        for (int i = 0; i < 3; ++i) {
+            CHECK(r.c.wheelZoom(Action::ZoomOut, 1));
+            r.advance(1. / hz);
+        }
+        r.advance(1. / hz, hz / 2);
+        CHECK_NEAR(fov(), start, 1e-8);
+        CHECK(r.c.wheelZoom(Action::ZoomIn, 8));
+        r.advance(1. / hz);
+        const double midway = fov();
+        CHECK(r.c.wheelZoom(Action::ZoomOut, 1));
+        r.advance(1. / hz);
+        CHECK(fov() > midway);
+    }
+}
+
+TEST_CASE("coordinator: high resolution wheel starts in one frame and preserves partial steps") {
+    Rig r; r.connect(); r.activate(r.pilot); r.grant(); r.advance(.02);
+    const auto fov = [&] { return r.backend.submitted.back().fovRad; };
+    const double start = fov();
+    const auto progress = [&] { return std::log(std::tan(start / 2) / std::tan(fov() / 2)) / std::log(1.12); };
+    CHECK(!r.c.wheelZoom(Action::ZoomIn, -1));
+    CHECK(!r.c.wheelZoom(Action::ZoomIn, NAN));
+    for (int i = 0; i < 8; ++i) {
+        CHECK(r.c.wheelZoom(Action::ZoomIn, .125));
+        r.advance(.01);
+        if (i == 0) CHECK(progress() > .125 * .15);
+    }
+    r.advance(.01, 50);
+    CHECK_NEAR(progress(), 1., 1e-8);
+    CHECK(r.c.wheelZoom(Action::ZoomOut, 1. / 120.));
+    r.advance(.01);
+    CHECK(progress() < 1.);
+    CHECK(r.c.wheelZoom(Action::ZoomOut, 119. / 120.));
+    r.advance(.01, 50);
+    CHECK_NEAR(fov(), start, 1e-8);
+}
+
+TEST_CASE("coordinator: wheel speed sets magnification and smoothing changes only the response time") {
+    for (const double speed : {1., 12., 40.}) {
+        double lastStep = 0;
+        for (const double ms : {0., 150., 500.}) {
+            Rig r; r.connect(); r.activate(r.pilot); r.grant(); r.advance(.02);
+            auto settings = fscs::profiles::HostSettings{};
+            settings.wheelZoomPercent = speed;
+            settings.wheelZoomSmoothingMs = ms;
+            r.c.setSettings(settings, r.t);
+            const double start = r.backend.submitted.back().fovRad;
+            const double expected = 2 * std::atan(std::tan(start / 2) / (1 + speed / 100));
+            CHECK(r.c.wheelZoom(Action::ZoomIn, 1));
+            r.advance(1. / 60);
+            const double first = r.backend.submitted.back().fovRad;
+            if (ms == 0) CHECK_NEAR(first, expected, 1e-9);
+            else CHECK(first > lastStep && first < start);
+            lastStep = first;
+            r.advance(1. / 60, 100);
+            CHECK_NEAR(r.backend.submitted.back().fovRad, expected, 1e-9);
+        }
+    }
+}
+
+TEST_CASE("coordinator: physical wheel stops at limits, pause, recenter, panel focus and camera changes") {
+    Rig r; r.connect(); r.activate(r.pilot); r.grant(); r.advance(.02);
+    const auto fov = [&] { return r.c.engine().sample().pose.fovRad; };
+    const double start = fov();
+    for (const auto direction : {Action::ZoomIn, Action::ZoomOut}) {
+        CHECK(r.c.wheelZoom(direction, 64));
+        r.advance(.01, 60);
+        CHECK_NEAR(fov(), direction == Action::ZoomIn ? fscs::core::kMinFovRad : fscs::core::kMaxFovRad, 1e-8);
+        const double stop = fov();
+        CHECK(r.c.wheelZoom(direction == Action::ZoomIn ? Action::ZoomOut : Action::ZoomIn, 1));
+        r.advance(.01);
+        CHECK(std::abs(stop - fov()) > 1e-5);
+    }
+    r.send("RecenterLook"); r.advance(.02, 30);
+    CHECK_NEAR(fov(), start, 1e-9);
+    CHECK(r.c.wheelZoom(Action::ZoomIn, 3)); r.advance(.02);
+    const double interrupted = fov();
+    r.deliver(be::Paused{true});
+    CHECK(!r.c.wheelZoom(Action::ZoomIn, 1));
+    r.deliver(be::Paused{false}); r.advance(.02, 30);
+    CHECK_NEAR(fov(), interrupted, 1e-9);
+    r.c.setMouseInputBlocked(true);
+    CHECK(!r.c.wheelZoom(Action::ZoomIn, 1));
+    r.c.setMouseInputBlocked(false);
+    CHECK(r.c.wheelZoom(Action::ZoomIn, 3)); r.advance(.02);
+    r.activate(r.pfd); r.advance(.02, 35);
+    CHECK_NEAR(fov(), start, 1e-9);
+    r.send("ReleaseCamera");
+    CHECK(!r.c.wheelZoom(Action::ZoomIn, 1));
+}
+
 TEST_CASE("input: context loss releases holds and requires neutral before a new hold") {
     auto r = routerWithDefaults();
     const auto i = indexOf(r, "VK_LCONTROL+VK_LMENU+VK_LEFT");

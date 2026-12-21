@@ -504,11 +504,13 @@ json Coordinator::handle(const protocol::Command& c, double now) {
         return ack(c, AckStatus::Completed);
     }
     if (c.action == "CancelMotion") {
+        wheelRemaining_ = 0;
         if (auto b = engine_.basePose()) engine_.place(*b);
         emitActiveCamera();
         return ack(c, AckStatus::Completed);
     }
     if (c.action == "RecenterLook") {
+        wheelRemaining_ = 0;
         if (spot_) { recenterSpot(); return ack(c, AckStatus::Completed); }
         engine_.recenterLook();
         resetFreeMotion();  // a drone returns to its saved place
@@ -521,6 +523,7 @@ json Coordinator::handle(const protocol::Command& c, double now) {
             return ack(c, AckStatus::Rejected, "Select a camera in the simulator first.");
         const auto s = engine_.sample();
         if (!s.valid) return ack(c, AckStatus::Rejected, "The current view is outside the allowed range.");
+        wheelRemaining_ = 0;  // Save exactly the view on screen, even during a scroll.
         if (cam->mode == profiles::CameraMode::Free) return bakeFreeCamera(c, *cam, s.pose, now);
         json payload = poseJson(editablePose(cam,s.pose));
         payload["cameraId"] = cam->id;
@@ -761,6 +764,7 @@ void Coordinator::startTransition(const CameraEntry& cam, bool cut) {
 }
 
 void Coordinator::cancelMouseDrag() {
+    wheelRemaining_ = 0;
     // Pointer/focus cancellation is also a gesture end: do not strand a temporary look.
     if(!spot_ && mouseMoved_ && mouseCameraId_==activeCameraId_) {
         if(const auto* cam=activeEntry();cam&&cam->resetMouseLookOnRelease)engine_.recenterLook();
@@ -977,6 +981,7 @@ void Coordinator::onBackendEvent(const BackendEvent& ev, double now) {
                 if (e.down && mouseHeld_) return;
                 if (!spot_ && !e.down && mouseMoved_ && mouseCameraId_ == activeCameraId_ && state_ == Ownership::Active && eligibleToSubmit()) {
                     if (const auto* camera = activeEntry(); camera && camera->resetMouseLookOnRelease) {
+                        wheelRemaining_ = 0;
                         engine_.recenterLook(); emitLook(now, true);
                     }
                 }
@@ -1531,6 +1536,41 @@ void Coordinator::submit(bool refreshTrackingPosition) {
     }
 }
 
+bool Coordinator::wheelZoom(Action direction, double clicks) {
+    if (!(clicks > 0) || !std::isfinite(clicks) || !manualCameraReady() || mouseBlocked_ || motionPaused_ ||
+        (direction != Action::ZoomIn && direction != Action::ZoomOut)) return false;
+
+    // Equal ratios of focal length give equal apparent steps even at narrow instrument views.
+    const double step = std::log1p(settings_.wheelZoomPercent / 100.) * clicks * (direction == Action::ZoomIn ? 1 : -1);
+    // A quick reversal must start moving away even if the previous step is still settling.
+    if (step * wheelRemaining_ < 0 && std::abs(wheelRemaining_) > std::abs(step)) wheelRemaining_ = 0;
+    wheelRemaining_ += step;
+    return true;
+}
+
+void Coordinator::advanceWheel(double dt) {
+    if (wheelRemaining_ == 0 || dt <= 0) return;
+    if (!manualCameraReady() || motionPaused_ || mouseBlocked_ || (spot_ && !lastSubmitted_)) {
+        wheelRemaining_ = 0;
+        return;
+    }
+    const double fov = spot_ ? lastSubmitted_->fovRad : engine_.sample().pose.fovRad;
+    const double halfWidth = std::tan(fov * .5);
+    // Limit the target, not just the displayed FOV, so a click away from either stop works immediately.
+    const double remaining = core::clamp(wheelRemaining_, std::log(halfWidth / std::tan(core::kMaxFovRad * .5)),
+                                                          std::log(halfWidth / std::tan(core::kMinFovRad * .5)));
+    // Start at full response on the first frame. Ease only the tail, reaching 95% at the selected time.
+    if (settings_.wheelZoomSmoothingMs > 0) {
+        wheelRemaining_ = remaining * std::exp(-3000. * dt / std::max(1., settings_.wheelZoomSmoothingMs));
+        if (std::abs(wheelRemaining_) < 1e-4) wheelRemaining_ = 0;
+    } else {
+        wheelRemaining_ = 0;
+    }
+    const double delta = 2 * std::atan(halfWidth * std::exp(wheelRemaining_ - remaining)) - fov;
+    if (spot_) adjustSpot(0, 0, {}, delta);
+    else engine_.offsetFov(delta);
+}
+
 void Coordinator::onAction(const ActionEvent& ev, double now) {
     if (ev.pulse) {
         if (ev.pressed && manualCameraReady() && !mouseBlocked_ &&
@@ -1598,6 +1638,7 @@ void Coordinator::onAction(const ActionEvent& ev, double now) {
             break;
         case Action::RecenterLook:
             if (!ev.pressed) return;
+            wheelRemaining_ = 0;
             if (spot_) { recenterSpot(); break; }
             engine_.recenterLook();
             resetFreeMotion();
@@ -1702,6 +1743,8 @@ void Coordinator::tick(double now) {
         return;
     }
 
+    const bool wheelMoving = wheelRemaining_ != 0;
+    if (wheelMoving) advanceWheel(dt);
     if (spot_ && submitReady()) updateSpotManual(dt);
     if (spotBare() && submitReady()) {
         tickBareSpot(dt, now);
@@ -1745,7 +1788,7 @@ void Coordinator::tick(double now) {
                 // Move in the saved (un-rolled) frame: follow horizon swings the shown pose about the aircraft.
                 movement=(core::Quat::fromAxisAngle({1,0,0},-submittedHorizonRollDeg_*core::kDegToRad)*fromSdk(*lastSubmitted_,qual_.contract).orientation).normalized();
         }
-        const bool manualActive = mouseHeld_ || manual_.lookRight != 0 || manual_.lookUp != 0 || manual_.moveForward != 0 ||
+        const bool manualActive = wheelMoving || mouseHeld_ || manual_.lookRight != 0 || manual_.lookUp != 0 || manual_.moveForward != 0 ||
             manual_.moveRight != 0 || manual_.moveUp != 0 || manual_.zoomIn != 0;
         if(walkaround_ && walkaround_->inspection && manualActive) stopWalkaround();
         engine_.tick(walkaround_ && walkaround_->inspection && (motionPaused_ || dt>.1) ? 0 : dt, spot_ ? core::ManualInput{} : effectCamera && effectCamera->mode == profiles::CameraMode::Free ? lookOnly(manual_) : manual_, movement);

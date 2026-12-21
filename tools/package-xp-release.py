@@ -27,6 +27,10 @@ Profiles. Matching views open automatically. Save edits with Ctrl+S.
 Saved profiles live in Output/preferences/XPCameraStudio. Leave them
 in place on upgrades. Aircraft geometry and cabin layouts may vary.
 
+With a Studio view active, scroll over the flight view to zoom.
+Adjust speed and smoothing in Settings > Movement. Zero smoothing
+applies each click immediately. Hold Alt to scroll a cockpit knob.
+
 https://github.com/Devinci297/FS_Camera_Studio/releases/tag/v{version}
 ''')
 with zipfile.ZipFile(archive) as z:

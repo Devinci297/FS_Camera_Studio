@@ -63,7 +63,13 @@ struct Paused { bool paused = false; };
 struct CameraException { std::uint32_t code = 0; std::string message; };
 struct CommBusMessage { std::string data; };  // one CommBus payload from a panel (may be a chunk)
 struct InputMappingStatus { bool ready = false; std::size_t definitions = 0; std::size_t failedCalls = 0; std::uint32_t code = 0; };
-struct InputEvent { std::size_t index = 0; bool down = true; std::uint32_t value = 0; bool test = false; };
+struct InputEvent {
+    std::size_t index = 0;
+    bool down = true;
+    std::uint32_t value = 0;
+    bool test = false;
+    double wheelClicks = 0;  // May be a fraction of a detent. The mapped action supplies direction.
+};
 struct ControllersList { std::vector<std::pair<int, std::string>> controllers; };
 struct ControllerButton { int deviceId = -1; int button = -1; bool down = false; std::uint64_t captureGeneration = 0; };
 struct ControllerHat { int deviceId = -1; int hat = 0; std::uint32_t angle = 0xffffffffu; std::uint64_t captureGeneration = 0; };

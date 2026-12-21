@@ -89,6 +89,7 @@ public:
     void panicRelease(double now);
     void onBackendEvent(const BackendEvent& ev, double now);
     void onAction(const ActionEvent& ev, double now);
+    bool wheelZoom(profiles::Action direction, double clicks);
     // The working profile (drafts included) the coordinator recalls from. Each call is an immutable revision;
     // nullopt when no profile is open. A change to the active camera previews live while control is authorised.
     void setProfile(std::optional<profiles::ProfileSnapshot> snapshot, double now);
@@ -352,6 +353,9 @@ private:
     double mouseMaxRaw_ = 0;
     bool mouseConcurrentLook_ = false;
     double mouseHeadingPending_ = 0, mousePitchPending_ = 0;
+    // Log magnification still to apply, independent of the right-drag gesture.
+    double wheelRemaining_ = 0;
+    void advanceWheel(double dt);
     double lastTick_ = -1;
     std::optional<SdkPose> lastSubmitted_;
     // Submission-only zoom: never changes the saved pose or the user's manual FOV.

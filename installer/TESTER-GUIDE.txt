@@ -1,7 +1,14 @@
-FS CAMERA STUDIO / XP CAMERA STUDIO 0.7.0
+FS CAMERA STUDIO / XP CAMERA STUDIO 0.7.1
 Microsoft Flight Simulator 2024 and X-Plane 12.4.4 or newer | Windows x64
 
-NEW IN 0.7.0
+NEW IN 0.7.1
+In X-Plane, select a Studio camera and scroll over the flight view to zoom.
+Use Settings > Movement to set zoom speed per click and smoothing time.
+The defaults are 12% and 150 ms. Set smoothing to 0 for immediate zoom.
+Use Save all changes to keep your settings. Hold Alt while scrolling to
+adjust a cockpit knob. Release Camera returns the wheel to X-Plane.
+
+AIRCRAFT PROFILES
 The editor opens a matching profile automatically. Start with Profiles to
 check the match, then select View cameras. Auto cameras creates extra views.
 The library includes 188 shared airliner types, 48 MSFS and 24 XP presets.

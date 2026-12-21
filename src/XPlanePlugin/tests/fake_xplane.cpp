@@ -319,6 +319,18 @@ void XPLMSetWindowGeometry(XPLMWindowID id, int l, int t, int r, int b) {
     p.right = r;
     p.bottom = b;
 }
+XPLMKeySniffer_f g_sniffer = nullptr;
+int XPLMRegisterKeySniffer(XPLMKeySniffer_f f, int beforeWindows, void*) {
+    if (!beforeWindows) return 0;  // XP Camera Studio sniffs before the windows (a clicked panel can hold the keyboard)
+    g_sniffer = f;
+    return 1;
+}
+int XPLMUnregisterKeySniffer(XPLMKeySniffer_f f, int, void*) {
+    if (g_sniffer == f) g_sniffer = nullptr;
+    return 1;
+}
+XPLMKeyFlags g_modifiers = 0;
+XPLMKeyFlags XPLMGetModifierKeys() { return g_modifiers; }
 void XPLMTakeKeyboardFocus(XPLMWindowID id) { g_keyboard = id; }
 int XPLMHasKeyboardFocus(XPLMWindowID id) { return g_keyboard == id; }
 void XPLMWindowAddBrowserFunction(XPLMWindowID id, const char* name, XPLMBrowserCallback_f f, void* refcon) {
@@ -444,6 +456,16 @@ bool command(const std::string& name, XPLMCommandPhase phase) {
     return false;
 }
 bool press(const std::string& name) { return command(name, xplm_CommandBegin) && command(name, xplm_CommandEnd); }
+
+// A key through the sniffer: true when the plugin kept it from X-Plane.
+bool key(unsigned char vk, XPLMKeyFlags flags) { return g_sniffer && g_sniffer(static_cast<char>(vk), flags, static_cast<char>(vk), nullptr) == 0; }
+// The wheel over the full-screen mouse window: true when the plugin used it.
+bool wheel(int clicks, int axis = 0) {
+    for (FakeWindow* w : g_windows)
+        if (w->params.layer == xplm_WindowLayerFlightOverlay && w->visible && w->params.handleMouseWheelFunc)
+            return w->params.handleMouseWheelFunc(w, g_mouseX, g_mouseY, axis, clicks, w->params.refcon) != 0;
+    return false;
+}
 
 // Scenery for the airport checks: a Custom Scenery pack that overrides LSZX, a disabled pack, and Global Airports
 // with its own LSZX, a nearby LSZW, a heliport and a far airport. Around 47 N 8 E, where the aircraft stands.
@@ -669,7 +691,7 @@ int main(int argc, char** argv) {
         hoverFn(mini, R"({"surface":"mini","autoHide":false})", hoverRefcon);
         frames(1);
         check(mini->visible, "pinned (autoHide false) it is shown again");
-        g_mouseX = 500;
+        g_mouseX = 80;  // clear scenery, outside the floating editor
         g_mouseY = 500;
     } else {
         check(false, "the mini window registers fscsPanelHover");
@@ -718,6 +740,67 @@ int main(int argc, char** argv) {
                   std::to_string(cp.y) + " " + std::to_string(cp.z) + " hdg " + std::to_string(cp.heading) + " pitch " + std::to_string(cp.pitch) + " roll " + std::to_string(cp.roll));
         check(std::abs(cp.zoom - std::tan(35 * M_PI / 180) / std::tan(31 * M_PI / 180)) < 1e-3, "62 deg through zoom on a 70 deg view");
 
+        // The profile's keys and the wheel, as in MSFS: W (held) moves the chase camera forward, the wheel zooms.
+        check(g_sniffer != nullptr, "a key sniffer reads the profile's keyboard bindings");
+        check(key(XPLM_VK_W, xplm_DownFlag), "W is kept from X-Plane while the module shows its camera");
+        frames(60);
+        check(key(XPLM_VK_W, xplm_DownFlag), "and so is its auto-repeat");
+        frames(60);
+        check(key(XPLM_VK_W, xplm_UpFlag), "and its release");
+        frames(10);
+        XPLMCameraPosition_t moved{};
+        XPLMReadCameraPosition(&moved);
+        const double normalMove = cp.z - moved.z;
+        check(moved.z < cp.z - 0.1, "holding W moves the exterior camera forward: z " + std::to_string(cp.z) + " -> " + std::to_string(moved.z));
+        check(!key(XPLM_VK_L, xplm_DownFlag) && !key(XPLM_VK_L, xplm_UpFlag), "a key without a binding goes on to X-Plane");
+        check(wheel(3), "the wheel over an outside view zooms");
+        frames(60);
+        XPLMCameraPosition_t zoomed{};
+        XPLMReadCameraPosition(&zoomed);
+        check(std::abs(zoomed.zoom / moved.zoom - std::pow(1.12, 3)) < .001, "three clicks zoom the exterior camera by 1.12 cubed");
+        check(wheel(-3), "wheel down is used too");
+        frames(60);
+        XPLMReadCameraPosition(&cp);
+        check(std::abs(cp.zoom - moved.zoom) < .001, "three clicks back restore the exterior camera");
+        // Shift held (X-Plane's live modifiers) is Move faster: the same hold of W goes further.
+        g_modifiers = xplm_ShiftFlag;
+        frames(2);
+        key(XPLM_VK_W, xplm_DownFlag | xplm_ShiftFlag);
+        frames(60);
+        key(XPLM_VK_W, xplm_UpFlag | xplm_ShiftFlag);
+        g_modifiers = 0;
+        frames(10);
+        XPLMCameraPosition_t fast{};
+        XPLMReadCameraPosition(&fast);
+        check(cp.z - fast.z > normalMove * 1.5, "Shift + W moves faster: " + std::to_string(normalMove) + " m, then " + std::to_string(cp.z - fast.z) + " m");
+        // A click on a panel can leave its browser window with the keyboard: the keys still reach the camera.
+        g_keyboard = win;
+        check(key(XPLM_VK_W, xplm_DownFlag) && key(XPLM_VK_W, xplm_UpFlag), "W reaches the camera while a panel has the keyboard");
+        page.send("TextFocus", {{"focused", true}});
+        check(g_keyboard == win && !key(XPLM_VK_W, xplm_DownFlag) && !key(XPLM_VK_W, xplm_UpFlag), "but typing in a panel's text field keeps its keys");
+        page.send("TextFocus", {{"focused", false}});
+        int otherWindow = 0;
+        g_keyboard = &otherWindow;
+        check(!key(XPLM_VK_W, xplm_DownFlag) && !key(XPLM_VK_W, xplm_UpFlag), "and so does another plugin's window with the keyboard");
+        g_keyboard = nullptr;
+        // X-Plane's own move commands (W A S D in many keyboard profiles) move the module's camera too.
+        {
+            XPLMCameraPosition_t before{}, after{};
+            XPLMReadCameraPosition(&before);
+            check(command("sim/general/forward", xplm_CommandBegin), "sim/general/forward is hooked");
+            frames(60);
+            command("sim/general/forward", xplm_CommandEnd);
+            frames(10);
+            XPLMReadCameraPosition(&after);
+            check(after.z < before.z - 0.1, "sim/general/forward moves the module's camera: z " + std::to_string(before.z) + " -> " + std::to_string(after.z));
+        }
+        // Put the camera back where the checks below expect it.
+        page.send("ActivateCamera", {{"cameraId", cockpitId}});
+        frames(60);
+        page.send("ActivateCamera", {{"cameraId", chase["id"]}});
+        frames(120);
+        XPLMReadCameraPosition(&cp);
+
         // The aircraft turns right 90 deg: the camera stays behind it.
         dr("sim/flightmodel/position/psi") = 90;
         XPLMReadCameraPosition(&cp);
@@ -753,6 +836,8 @@ int main(int argc, char** argv) {
         check(overlay && overlay->visible && overlay->params.decorateAsFloatingWindow == xplm_WindowDecorationNone,
               "with a camera active, the mouse-look overlay is up");
         if (overlay) {
+            page.send("RenewLease", {{"visible", true}});
+            page.send("PointerOverPanel", {{"over", true}});  // a missing browser mouseleave
             auto right = overlay->params.handleRightClickFunc;
             auto left = overlay->params.handleMouseClickFunc;
             check(left && left(overlay, 500, 500, xplm_MouseDown, overlay->params.refcon) == 0, "left clicks pass through it");
@@ -764,6 +849,7 @@ int main(int argc, char** argv) {
                 frames(1);
             }
             right(overlay, 600, 450, xplm_MouseUp, overlay->params.refcon);
+            page.send("PointerOverPanel", {{"over", false}});
             frames(30);
             const double psi1 = dr("sim/graphics/view/pilots_head_psi"), the1 = dr("sim/graphics/view/pilots_head_the");
             check(psi1 > psi0 + 3 && the1 < the0 - 1, "dragging right and down looks right and down: psi " + std::to_string(psi0) + " -> " +
@@ -817,6 +903,98 @@ int main(int argc, char** argv) {
         dr("sim/graphics/view/pilots_head_x") = 0.1;
         page.send("ActivateCamera", {{"cameraId", cockpitId}});
         frames(90);
+        // In the cockpit the wheel zooms too; with Alt held it goes on to the knob under the mouse.
+        {
+            const double before = dr("sim/graphics/view/field_of_view_deg");
+            check(!wheel(0) && !wheel(2, 1), "empty and horizontal wheel events pass through");
+            check(wheel(2), "the wheel in a cockpit view zooms");
+            frames(1);
+            const double first = dr("sim/graphics/view/field_of_view_deg");
+            frames(5);
+            const double eased = dr("sim/graphics/view/field_of_view_deg");
+            frames(54);
+            const double after = dr("sim/graphics/view/field_of_view_deg");
+            check(before > first && first > eased && eased > after && after < before - 9,
+                  "wheel zoom eases across frames in the 3D cockpit");
+            check((before - first) / (before - after) > .2, "cockpit zoom moves at least 20 percent on the first 60 Hz frame");
+            check(std::abs(after - pubf("xpcs/fov_deg")) < .0002, "the published FOV follows the displayed view");
+            check(wheel(-2), "and wheel down widens it again");
+            frames(60);
+            check(std::abs(dr("sim/graphics/view/field_of_view_deg") - before) < .02, "equal wheel travel restores cockpit FOV");
+            // Embedded browsers can keep reporting hover after the cursor has left the window.
+            // Simulate both a missing mouseleave and a late cancel from a still-live page.
+            auto panelWheel = [&](FakeWindow* panel, Page& source, const std::string& name) {
+                g_mouseX = (panel->params.left + panel->params.right) / 2;
+                g_mouseY = (panel->params.bottom + panel->params.top) / 2;
+                source.send("PointerOverPanel", {{"over", true}});
+                source.send("RenewLease", {{"visible", true}});
+                wheel(1);
+                frames(5);
+                check(std::abs(pubf("xpcs/fov_deg") - before) < .02, name + " shields the camera while under the pointer");
+                g_mouseX = 80;
+                g_mouseY = 500;
+                wheel(1);
+                frames(1);
+                const double firstStep = pubf("xpcs/fov_deg");
+                check(firstStep < before - .1, name + " stale hover cannot block the first wheel frame");
+                source.send("PointerOverPanel", {{"over", true}, {"cancelDrag", true}});
+                frames(55);
+                check(pubf("xpcs/fov_deg") < firstStep - 1, name + " stale cancel cannot interrupt wheel smoothing");
+                source.send("PointerOverPanel", {{"over", false}});
+                if (firstStep < before - .1) wheel(-1);
+                frames(60);
+                check(std::abs(pubf("xpcs/fov_deg") - before) < .02, name + " returns to the original FOV");
+            };
+            panelWheel(win, page, "Editor");
+            if (mini) {
+                Page dock{mini, "mini-wheel"};
+                dock.send("Hello", {{"surface", "mini"}});
+                dock.drain();
+                panelWheel(mini, dock, "Mini");
+            }
+            page.send("TextFocus", {{"focused", true}});
+            press("xpcs/toggle_editor");
+            wheel(1);
+            frames(1);
+            check(!win->visible && pubf("xpcs/fov_deg") < before - .1, "a hidden editor cannot keep text input locked");
+            frames(59);
+            wheel(-1);
+            frames(60);
+            press("xpcs/toggle_editor");
+            page.send("TextFocus", {{"focused", false}});
+            page.send("TextFocus", {{"focused", true}});
+            wheel(2);
+            frames(20);
+            page.send("TextFocus", {{"focused", false}});
+            g_paused = 1;
+            frames(2);
+            wheel(2);
+            frames(10);
+            g_paused = 0;
+            frames(20);
+            check(std::abs(pubf("xpcs/fov_deg") - before) < .02, "text entry and pause discard wheel events without replaying them");
+            g_modifiers = xplm_OptionAltFlag;
+            check(!wheel(2), "Alt + wheel in a cockpit view goes on to the cockpit");
+            g_modifiers = 0;
+        }
+        {
+            const double z = dr("sim/graphics/view/pilots_head_z");
+            key(XPLM_VK_W, xplm_DownFlag);
+            frames(60);
+            key(XPLM_VK_W, xplm_UpFlag);
+            frames(10);
+            check(dr("sim/graphics/view/pilots_head_z") < z - 0.05, "W moves a cockpit view forward: head z " + std::to_string(z) + " -> " + std::to_string(dr("sim/graphics/view/pilots_head_z")));
+        }
+        {
+            const double before = dr("sim/graphics/view/field_of_view_deg");
+            command("sim/general/zoom_in", xplm_CommandBegin);
+            frames(30);
+            command("sim/general/zoom_in", xplm_CommandEnd);
+            frames(30);
+            check(dr("sim/graphics/view/field_of_view_deg") < before - 0.5,
+                  "sim/general/zoom_in zooms the module's cockpit view: " + std::to_string(before) + " -> " +
+                      std::to_string(dr("sim/graphics/view/field_of_view_deg")));
+        }
         page.send("ReleaseCamera");
         frames(30);
         check(state() == "Observing" && near(dr("sim/graphics/view/pilots_head_x"), 0.1) &&
@@ -835,6 +1013,31 @@ int main(int argc, char** argv) {
         for (FakeWindow* w : g_windows)
             if (w->params.layer == xplm_WindowLayerFlightOverlay && w->visible) overlayUp = true;
         check(!overlayUp, "and the mouse-look overlay goes away");
+        // X-Plane has the camera: plain keys are X-Plane's, Ctrl + Alt chords stay the module's.
+        check(!key(XPLM_VK_W, xplm_DownFlag) && !key(XPLM_VK_W, xplm_UpFlag), "W goes to X-Plane while X-Plane has the camera");
+        check(!wheel(1), "and so does the wheel");
+        check(key(XPLM_VK_1, xplm_DownFlag | xplm_ControlFlag | xplm_OptionAltFlag) &&
+                  key(XPLM_VK_1, xplm_UpFlag | xplm_ControlFlag | xplm_OptionAltFlag),
+              "Ctrl + Alt + 1 is the module's at any time");
+        frames(120);
+        check(pubi("xpcs/camera_active") == 1 && pubi("xpcs/active_view") == 1, "and selects view 1");
+        page.send("RequestSnapshot");
+        json settings = page.find(page.drain(), "Snapshot")["payload"]["working"]["settings"];
+        settings["host"]["wheelZoomPercent"] = 25;
+        settings["host"]["wheelZoomSmoothingMs"] = 0;
+        const auto edit = page.send("UpdateDraft", {{"ops", json::array({{{"op", "setSettings"}, {"settings", settings}}})}});
+        const auto editMsgs = page.drain();
+        check(page.ack(editMsgs, edit).value("status", "") == "Completed", "the panel can adjust wheel zoom");
+        const auto beforeZoom = pubf("xpcs/fov_deg");
+        check(wheel(1), "the wheel works after a settings change");
+        frames(1);
+        check(std::abs(std::tan(beforeZoom * M_PI / 360) / std::tan(pubf("xpcs/fov_deg") * M_PI / 360) - 1.25) < .001,
+              "the draft gives 25 percent zoom in one frame with smoothing off");
+        page.send("CommitChanges");
+        const auto saved = page.find(page.drain(), "CommitCompleted");
+        check(saved.is_object() && saved["payload"].value("status", "") == "Committed", "wheel settings save");
+        press("xpcs/release_camera");
+        frames(30);
         int viewCommands = 0;
         for (Command* c : g_commands)
             if (c->handler && (c->name.rfind("xpcs/view_", 0) == 0 || c->name.rfind("xpcs/peek_", 0) == 0)) ++viewCommands;
@@ -870,10 +1073,14 @@ int main(int argc, char** argv) {
         }
     }
     win = openEditor();
+    g_mouseX = 80;
     Page again{win, "main-def456"};
     again.send("Hello", {{"surface", "main"}});
     msgs = again.drain();
     const std::string reloaded = again.find(msgs, "Snapshot").dump();
+    const auto savedHost = again.find(msgs, "Snapshot")["payload"]["working"]["settings"]["host"];
+    check(savedHost["wheelZoomPercent"] == 25 && savedHost["wheelZoomSmoothingMs"] == 0,
+          "wheel zoom settings survive a plugin restart");
     check(reloaded.find("XP Captain") != std::string::npos, "after a restart the saved profile is loaded with the renamed camera");
     // Airports from apt.dat: indexed in the background, then the nearby list and a temporary airport set, as the
     // module does for MSFS scenery.
@@ -987,6 +1194,15 @@ int main(int argc, char** argv) {
         const double dist = std::hypot(cp.x - 600, cp.y - 700, cp.z + 1000);
         check(ack.value("status", "") == "Completed" && g_camera && dist < 300,
               "spotting it puts a chase camera on it: " + ack.value("status", std::string("?")) + ", " + std::to_string(dist) + " m");
+        const auto originalZoom = cp.zoom;
+        check(wheel(1), "spotting accepts the wheel");
+        frames(30);
+        XPLMReadCameraPosition(&cp);
+        check(std::abs(cp.zoom / originalZoom - 1.25) < .001, "spotting uses the saved wheel zoom speed");
+        press("xpcs/recenter_look");
+        frames(3);
+        XPLMReadCameraPosition(&cp);
+        check(std::abs(cp.zoom - originalZoom) < .001, "recenter restores the original spotting zoom");
         again.send("StopSpotting");
         frames(30);
     }
