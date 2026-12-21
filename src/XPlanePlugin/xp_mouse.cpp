@@ -12,43 +12,68 @@ void MouseLook::fitScreen() {
     XPLMSetWindowGeometry(window_, left, top, right, bottom);
 }
 
+bool MouseLook::ensureWindow() {
+    if (window_) return true;
+    XPLMCreateWindow_t p{};
+    p.structSize = sizeof(p);
+    XPLMGetScreenBoundsGlobal(&p.left, &p.top, &p.right, &p.bottom);
+    p.visible = 0;
+    p.drawWindowFunc = &MouseLook::onDraw;
+    p.handleMouseClickFunc = &MouseLook::onClick;
+    p.handleRightClickFunc = &MouseLook::onRightClick;
+    p.handleMouseWheelFunc = &MouseLook::onWheel;
+    p.handleCursorFunc = &MouseLook::onCursor;
+    p.handleKeyFunc = &MouseLook::onKey;
+    p.refcon = this;
+    p.decorateAsFloatingWindow = xplm_WindowDecorationNone;
+    p.layer = xplm_WindowLayerFlightOverlay;  // below the editor and the mini
+    window_ = XPLMCreateWindowEx(&p);
+    return window_ != nullptr;
+}
+
+// The window is there while mouse look is on or the module shows a camera (for the wheel).
+void MouseLook::show() {
+    if (!window_) return;
+    const bool visible = enabled_ || active_;
+    if (visible) fitScreen();
+    if ((XPLMGetWindowIsVisible(window_) != 0) != visible) XPLMSetWindowIsVisible(window_, visible ? 1 : 0);
+}
+
 void MouseLook::setEnabled(bool enabled) {
     if (enabled == enabled_) return;
     enabled_ = enabled;
-    if (enabled && !window_) {
-        XPLMCreateWindow_t p{};
-        p.structSize = sizeof(p);
-        XPLMGetScreenBoundsGlobal(&p.left, &p.top, &p.right, &p.bottom);
-        p.visible = 0;
-        p.drawWindowFunc = &MouseLook::onDraw;
-        p.handleMouseClickFunc = &MouseLook::onClick;
-        p.handleRightClickFunc = &MouseLook::onRightClick;
-        p.handleMouseWheelFunc = &MouseLook::onWheel;
-        p.handleCursorFunc = &MouseLook::onCursor;
-        p.handleKeyFunc = &MouseLook::onKey;
-        p.refcon = this;
-        p.decorateAsFloatingWindow = xplm_WindowDecorationNone;
-        p.layer = xplm_WindowLayerFlightOverlay;  // below the editor and the mini
-        window_ = XPLMCreateWindowEx(&p);
-    }
-    if (!window_) {
+    if (enabled && !ensureWindow()) {
         enabled_ = false;
         sink_(be::NativeMouseMapping{false});
         return;
     }
-    if (enabled) fitScreen();
     if (!enabled && held_) {
         held_ = false;
         sink_(be::NativeMouseButton{false});
     }
-    XPLMSetWindowIsVisible(window_, enabled ? 1 : 0);
+    show();
     sink_(be::NativeMouseMapping{enabled});
+}
+
+void MouseLook::setActive(bool active, bool outside) {
+    outside_ = outside;
+    if (active == active_) return;
+    active_ = active;
+    if (active) ensureWindow();
+    show();
+}
+
+int MouseLook::onWheel(XPLMWindowID, int, int, int wheel, int clicks, void* refcon) {
+    auto* self = static_cast<MouseLook*>(refcon);
+    if (!self || !self->active_ || wheel != 0 || clicks == 0) return 0;  // wheel 1: horizontal
+    if (!self->outside_ && !self->held_) return 0;  // cockpit: the wheel turns knobs unless the right button is held
+    return self->onZoom && self->onZoom(clicks) ? 1 : 0;
 }
 
 void MouseLook::destroy() {
     if (window_) XPLMDestroyWindow(window_);
     window_ = nullptr;
-    enabled_ = held_ = false;
+    enabled_ = held_ = active_ = false;
 }
 
 int MouseLook::onClick(XPLMWindowID, int, int, XPLMMouseStatus, void*) { return 0; }  // left clicks pass through

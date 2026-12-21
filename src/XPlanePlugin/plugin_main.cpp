@@ -10,6 +10,7 @@
 #include "xp_aircraft_study.hpp"
 #include <future>
 #include <chrono>
+#include "xp_keys.hpp"
 #include "xp_mouse.hpp"
 #include "xp_key_bindings.hpp"
 #include "xp_panels.hpp"
@@ -18,6 +19,7 @@
 #include "fscs/profiles/profile.hpp"
 
 #include <XPLMDataAccess.h>
+#include <XPLMDisplay.h>
 #include <XPLMDefs.h>
 #include <XPLMMenus.h>
 #include <XPLMPlanes.h>
@@ -86,6 +88,7 @@ struct Host {
     xplane::PanelWindows panels;
     std::unique_ptr<xplane::keys::Service> keys;
     std::unique_ptr<xplane::MouseLook> mouse;
+    std::unique_ptr<xplane::KeyInput> keyInput;
     xplane::apt::Database airports;
     bool airportsLogged = false;
     std::unique_ptr<xplane::TrafficSource> traffic;
@@ -225,6 +228,59 @@ const profiles::CameraEntry* activeCamera() {
     const auto& c = g->app->coordinator();
     if (c.ownership() != host::Ownership::Active || !c.profile()) return nullptr;
     return c.profile()->camera(c.activeCameraId());
+}
+
+// The module shows one of its cameras (X-Plane has given it the view).
+bool moduleCamera() { return g && g->app && g->app->coordinator().ownership() == host::Ownership::Active; }
+
+// The profile's keyboard bindings (xp_keys.hpp), after the windows: a focused text field keeps its keys.
+int onKeySniff(char, XPLMKeyFlags flags, char vkey, void*) {
+    if (!g || !g->keyInput) return 1;
+    return g->keyInput->onKey(static_cast<unsigned char>(vkey), flags, moduleCamera()) ? 0 : 1;
+}
+
+// X-Plane's own zoom commands zoom the module's camera while it shows one (and X-Plane's otherwise).
+struct ZoomCommand {
+    const char* name;
+    Action action;
+    XPLMCommandRef ref = nullptr;
+    bool held = false;
+};
+ZoomCommand g_zoomCommands[] = {
+    {"sim/general/zoom_in", Action::ZoomIn}, {"sim/general/zoom_out", Action::ZoomOut},
+    {"sim/general/zoom_in_fast", Action::ZoomIn}, {"sim/general/zoom_out_fast", Action::ZoomOut},
+};
+
+int onZoomCommand(XPLMCommandRef, XPLMCommandPhase phase, void* refcon) {
+    auto* z = static_cast<ZoomCommand*>(refcon);
+    if (!g || !g->app || !z) return 1;
+    if (phase == xplm_CommandBegin) {
+        if (!moduleCamera()) return 1;
+        z->held = true;
+        g->app->hostAction(z->action, 0, true, g->now);
+        return 0;
+    }
+    if (!z->held) return 1;
+    if (phase == xplm_CommandEnd) {
+        z->held = false;
+        g->app->hostAction(z->action, 0, false, g->now);
+    }
+    return 0;
+}
+
+void registerZoomCommands() {
+    for (auto& z : g_zoomCommands) {
+        z.ref = XPLMFindCommand(z.name);
+        if (z.ref) XPLMRegisterCommandHandler(z.ref, &onZoomCommand, 1, &z);
+    }
+}
+
+void unregisterZoomCommands() {
+    for (auto& z : g_zoomCommands) {
+        if (z.ref) XPLMUnregisterCommandHandler(z.ref, &onZoomCommand, 1, &z);
+        z.ref = nullptr;
+        z.held = false;
+    }
 }
 
 int readInt(void* refcon) {
@@ -406,6 +462,8 @@ float flightLoop(float elapsedSinceLastCall, float, int, void*) {
             " apt.dat files in " + took + " s");
     }
     g->traffic->frame();
+    g->keyInput->modifiers(XPLMGetModifierKeys());
+    g->mouse->setActive(moduleCamera(), g->camera.controlling());
     std::vector<BackendEvent> events;
     g->services.dispatch([&](BackendEvent e) { events.push_back(std::move(e)); });
     g->camera.dispatch([&](BackendEvent e) { events.push_back(std::move(e)); });
@@ -479,6 +537,11 @@ bool startHost() {
     g->services.toPanels = [](const std::string& text) { if (g) g->panels.post(text); };
     g->mouse = std::make_unique<xplane::MouseLook>([](BackendEvent e) { if (g) g->services.stage(std::move(e)); });
     g->services.onNativeMouse = [](bool on) { if (g && g->mouse) g->mouse->setEnabled(on); };
+    g->keyInput = std::make_unique<xplane::KeyInput>([](BackendEvent e) { if (g) g->services.stage(std::move(e)); });
+    g->services.onInputs = [](const std::vector<std::string>& defs) { if (g && g->keyInput) g->keyInput->setDefinitions(defs); };
+    g->mouse->onZoom = [](int clicks) { return g && g->keyInput && g->keyInput->wheel(clicks); };
+    XPLMRegisterKeySniffer(&onKeySniff, 0, nullptr);
+    registerZoomCommands();
     // apt.dat is indexed in the background: nearby airports are answered once it is done.
     g->airports.start(g->xplaneRoot);
     g->services.airports = &g->airports;
@@ -503,6 +566,9 @@ void stopHost() {
     if (g->app) g->app->shutdown(g->now);
     writeMiniOpen(g->panelState, g->panels.visible(xplane::PanelWindows::Mini));
     g->services.onNativeMouse = nullptr;
+    g->services.onInputs = nullptr;
+    XPLMUnregisterKeySniffer(&onKeySniff, 0, nullptr);
+    unregisterZoomCommands();
     g->services.airports = nullptr;
     g->services.traffic = nullptr;
     g->airports.stop();

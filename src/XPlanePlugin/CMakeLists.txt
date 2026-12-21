@@ -15,7 +15,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${PROJECT_SOURCE
 # The module libraries are linked into a shared plugin.
 set_target_properties(fscs_core fscs_profiles fscs_protocol fscs_modulelib PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
-add_library(xpcs_plugin MODULE plugin_main.cpp xp_airports.cpp xp_camera.cpp xp_mouse.cpp xp_panels.cpp xp_storage.cpp
+add_library(xpcs_plugin MODULE plugin_main.cpp xp_airports.cpp xp_camera.cpp xp_keys.cpp xp_mouse.cpp xp_panels.cpp xp_storage.cpp
     xp_traffic.cpp xp_key_bindings.cpp)
 find_package(Threads REQUIRED)  # the apt.dat index runs on a worker thread
 find_program(FSCS_NODE node REQUIRED)

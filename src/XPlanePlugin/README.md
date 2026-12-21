@@ -26,6 +26,17 @@ The result is `build-xp/XPCameraStudio/` with `win_x64/XPCameraStudio.xpl` and `
 - Profiles are saved in `X-Plane 12/Output/preferences/XPCameraStudio`. Log lines start with `XP Camera Studio:`
   in `X-Plane 12/Log.txt`.
 
+## Keys and the mouse wheel
+
+The profile's keyboard bindings work as in MSFS: W A S D move, Q / E move up and down, Shift moves faster, the arrow
+keys look, and the Ctrl + Alt shortcuts select views and modes. A key sniffer (`xp_keys.cpp`, after the windows, so a
+focused text field keeps its typing) reads them. Plain keys are taken from X-Plane only while XP Camera Studio shows
+one of its cameras; Ctrl / Alt chords at any time.
+
+The mouse wheel zooms the module's camera: in outside views always, and in cockpit views while the right mouse button
+is held, so the wheel still turns the cockpit's knobs. X-Plane's own `sim/general/zoom_in` / `zoom_out` (and `_fast`)
+zoom the module's camera while it shows one.
+
 ## Commands
 
 Every binding action is an X-Plane command, for X-Plane's keyboard and joystick settings. Held actions last while
