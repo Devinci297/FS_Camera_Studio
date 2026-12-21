@@ -66,8 +66,15 @@ void MouseLook::setActive(bool active, bool outside) {
 int MouseLook::onWheel(XPLMWindowID, int, int, int wheel, int clicks, void* refcon) {
     auto* self = static_cast<MouseLook*>(refcon);
     if (!self || !self->active_ || wheel != 0 || clicks == 0) return 0;  // wheel 1: horizontal
-    if (!self->outside_ && !self->held_) return 0;  // cockpit: the wheel turns knobs unless the right button is held
-    return self->onZoom && self->onZoom(clicks) ? 1 : 0;
+    const auto trace = [&](const char* what) { if (self->onWheelTrace) self->onWheelTrace(clicks, what); };
+    // Cockpit: Alt + wheel goes on to the knob under the mouse.
+    if (!self->outside_ && (XPLMGetModifierKeys() & xplm_OptionAltFlag)) {
+        trace("passed to the cockpit (Alt held)");
+        return 0;
+    }
+    const bool used = self->onZoom && self->onZoom(clicks);
+    trace(used ? "zoom" : "no zoom binding in the profile: passed on");
+    return used ? 1 : 0;
 }
 
 void MouseLook::destroy() {

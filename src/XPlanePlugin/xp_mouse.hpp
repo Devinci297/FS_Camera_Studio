@@ -3,8 +3,8 @@
 // button turns the view. A transparent full-screen window under the panels (the flight overlay layer) takes only
 // right-button drags and the wheel; left clicks and the cursor pass through to the 3D cockpit and other windows. The
 // drags become the module's native mouse events (button, then relative axis counts).
-// The wheel zooms while the module shows one of its cameras: always in outside views, and in cockpit views while the
-// right button is held, so the wheel still turns the cockpit's knobs.
+// The wheel zooms while the module shows one of its cameras. In cockpit views, holding Alt sends the wheel on to the
+// cockpit instead, to turn a knob.
 
 #include "backend.hpp"
 
@@ -27,6 +27,8 @@ public:
     void setActive(bool active, bool outside);
     // Wheel clicks (positive: zoom in); returns true when they were used.
     std::function<bool(int)> onZoom;
+    // Told once per wheel event what became of it (diagnostics).
+    std::function<void(int clicks, const char* what)> onWheelTrace;
     void destroy();
 
 private:

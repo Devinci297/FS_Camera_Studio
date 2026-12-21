@@ -321,7 +321,7 @@ void XPLMSetWindowGeometry(XPLMWindowID id, int l, int t, int r, int b) {
 }
 XPLMKeySniffer_f g_sniffer = nullptr;
 int XPLMRegisterKeySniffer(XPLMKeySniffer_f f, int beforeWindows, void*) {
-    if (beforeWindows) return 0;  // XP Camera Studio sniffs after the windows
+    if (!beforeWindows) return 0;  // XP Camera Studio sniffs before the windows (a clicked panel can hold the keyboard)
     g_sniffer = f;
     return 1;
 }
@@ -773,6 +773,27 @@ int main(int argc, char** argv) {
         XPLMCameraPosition_t fast{};
         XPLMReadCameraPosition(&fast);
         check(cp.z - fast.z > normalMove * 1.5, "Shift + W moves faster: " + std::to_string(normalMove) + " m, then " + std::to_string(cp.z - fast.z) + " m");
+        // A click on a panel can leave its browser window with the keyboard: the keys still reach the camera.
+        g_keyboard = win;
+        check(key(XPLM_VK_W, xplm_DownFlag) && key(XPLM_VK_W, xplm_UpFlag), "W reaches the camera while a panel has the keyboard");
+        page.send("TextFocus", {{"focused", true}});
+        check(g_keyboard == win && !key(XPLM_VK_W, xplm_DownFlag) && !key(XPLM_VK_W, xplm_UpFlag), "but typing in a panel's text field keeps its keys");
+        page.send("TextFocus", {{"focused", false}});
+        int otherWindow = 0;
+        g_keyboard = &otherWindow;
+        check(!key(XPLM_VK_W, xplm_DownFlag) && !key(XPLM_VK_W, xplm_UpFlag), "and so does another plugin's window with the keyboard");
+        g_keyboard = nullptr;
+        // X-Plane's own move commands (W A S D in many keyboard profiles) move the module's camera too.
+        {
+            XPLMCameraPosition_t before{}, after{};
+            XPLMReadCameraPosition(&before);
+            check(command("sim/general/forward", xplm_CommandBegin), "sim/general/forward is hooked");
+            frames(60);
+            command("sim/general/forward", xplm_CommandEnd);
+            frames(10);
+            XPLMReadCameraPosition(&after);
+            check(after.z < before.z - 0.1, "sim/general/forward moves the module's camera: z " + std::to_string(before.z) + " -> " + std::to_string(after.z));
+        }
         // Put the camera back where the checks below expect it.
         page.send("ActivateCamera", {{"cameraId", cockpitId}});
         frames(60);
@@ -879,8 +900,28 @@ int main(int argc, char** argv) {
         dr("sim/graphics/view/pilots_head_x") = 0.1;
         page.send("ActivateCamera", {{"cameraId", cockpitId}});
         frames(90);
-        // In the cockpit the wheel turns X-Plane's knobs; X-Plane's own zoom command zooms the module's view.
-        check(!wheel(2), "the wheel in a cockpit view goes on to the cockpit");
+        // In the cockpit the wheel zooms too; with Alt held it goes on to the knob under the mouse.
+        {
+            const double before = dr("sim/graphics/view/field_of_view_deg");
+            check(wheel(2), "the wheel in a cockpit view zooms");
+            frames(60);
+            check(dr("sim/graphics/view/field_of_view_deg") < before - 0.5,
+                  "wheel up narrows the cockpit view's field of view: " + std::to_string(before) + " -> " +
+                      std::to_string(dr("sim/graphics/view/field_of_view_deg")));
+            check(wheel(-2), "and wheel down widens it again");
+            frames(60);
+            g_modifiers = xplm_OptionAltFlag;
+            check(!wheel(2), "Alt + wheel in a cockpit view goes on to the cockpit");
+            g_modifiers = 0;
+        }
+        {
+            const double z = dr("sim/graphics/view/pilots_head_z");
+            key(XPLM_VK_W, xplm_DownFlag);
+            frames(60);
+            key(XPLM_VK_W, xplm_UpFlag);
+            frames(10);
+            check(dr("sim/graphics/view/pilots_head_z") < z - 0.05, "W moves a cockpit view forward: head z " + std::to_string(z) + " -> " + std::to_string(dr("sim/graphics/view/pilots_head_z")));
+        }
         {
             const double before = dr("sim/graphics/view/field_of_view_deg");
             command("sim/general/zoom_in", xplm_CommandBegin);

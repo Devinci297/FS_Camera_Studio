@@ -36,6 +36,8 @@ public:
     void modifiers(XPLMKeyFlags flags);
     // Wheel clicks (positive away from the user: zoom in). Returns true when a zoom definition took them.
     bool wheel(int clicks);
+    // The key is down and one of the definitions has it.
+    bool holds(unsigned char vk) const { return held_.count(vk) > 0; }
     // Everything held goes up (the plugin is stopping, or the definitions change).
     void releaseAll();
 

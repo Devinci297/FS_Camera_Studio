@@ -29,13 +29,18 @@ The result is `build-xp/XPCameraStudio/` with `win_x64/XPCameraStudio.xpl` and `
 ## Keys and the mouse wheel
 
 The profile's keyboard bindings work as in MSFS: W A S D move, Q / E move up and down, Shift moves faster, the arrow
-keys look, and the Ctrl + Alt shortcuts select views and modes. A key sniffer (`xp_keys.cpp`, after the windows, so a
-focused text field keeps its typing) reads them. Plain keys are taken from X-Plane only while XP Camera Studio shows
-one of its cameras; Ctrl / Alt chords at any time.
+keys look, and the Ctrl + Alt shortcuts select views and modes. A key sniffer (`xp_keys.cpp`) reads them before the windows, so
+they work even when a click has left a panel with the keyboard; a focused text field of a panel, or another plugin's
+window with the keyboard, keeps its typing. Plain keys are taken from X-Plane only while XP Camera Studio shows one of
+its cameras; Ctrl / Alt chords at any time.
 
-The mouse wheel zooms the module's camera: in outside views always, and in cockpit views while the right mouse button
-is held, so the wheel still turns the cockpit's knobs. X-Plane's own `sim/general/zoom_in` / `zoom_out` (and `_fast`)
-zoom the module's camera while it shows one.
+The mouse wheel zooms the module's camera while it shows one. In cockpit views, hold Alt to send the wheel on to the
+knob under the mouse. X-Plane's own view commands (`sim/general/zoom_in` / `zoom_out`, `forward`, `backward`, `left`,
+`right`, `up`, `down` and their `_fast` / `_slow` forms) zoom and move the module's camera while it shows one, so the
+keys and buttons set for them in X-Plane keep working.
+
+The first 60 keys and wheel clicks of a run are noted in `Log.txt` (`XP Camera Studio: input: ...`), to tell input
+that never arrived from input that was refused.
 
 ## Commands
 
