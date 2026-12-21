@@ -2,7 +2,8 @@
 // XP Camera Studio: the module's non-camera seam for X-Plane 12 (the camera is xp_camera.hpp).
 //  XPServices IModuleServices: panel messages go to the browser windows, airports come from apt.dat
 //             (xp_airports.hpp) and spotting traffic from the TCAS targets (xp_traffic.hpp). Bindings are X-Plane
-//             commands (plugin_main.cpp), so input mapping is accepted and does nothing here.
+//             commands (plugin_main.cpp); the profile's keyboard and wheel definitions go to the key sniffer
+//             (xp_keys.hpp) through onInputs.
 // It stages its answers as BackendEvents for the next flight-loop pass, as the MSFS adapters do, so the module
 // never runs inside an X-Plane callback.
 
@@ -64,8 +65,10 @@ public:
         if (toPanels) toPanels(text);
         return true;
     }
-    // Phase 2 turns bindings into X-Plane commands; until then the mapping is accepted and does nothing.
+    // The keyboard and wheel definitions, in index order; joystick buttons go through X-Plane's own commands.
+    std::function<void(const std::vector<std::string>&)> onInputs;
     bool mapInputs(const std::vector<std::string>& definitions) override {
+        if (onInputs) onInputs(definitions);
         queue_.stage(host::backend_event::InputMappingStatus{true, definitions.size(), 0, 0});
         return true;
     }

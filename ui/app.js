@@ -4083,7 +4083,7 @@
       $('mc-binding-status').hidden = true; $('mc-binding-kind').hidden = true;
       $('mc-binding-status').value = 'all'; $('mc-binding-kind').value = 'all';
       const intro = $('mc-page-bindings').querySelector('.mc-page-header p');
-      if (intro) intro.textContent = 'Each action is an X-Plane command. Set its key or button in X-Plane: Settings > Keyboard or Joystick, then search for xpcs.';
+      if (intro) intro.textContent = 'While Camera Studio shows a camera, W A S D, Q / E, Shift, the arrow keys and the Ctrl + Alt shortcuts work as in MSFS, and the mouse wheel zooms (in the cockpit, while the right button is held). Each action is also an X-Plane command: set its key or button in X-Plane: Settings > Keyboard or Joystick, then search for xpcs.';
       $('mc-binding-search').placeholder = 'Search actions, cameras or commands';
       if (!$('mc-binding-result').textContent || $('mc-binding-result').textContent === 'Select an assignment, then test it.') setBindingResult('Copy a command, then find it in X-Plane\'s Keyboard or Joystick settings to give it a key or button.');
     } else if (!$('mc-binding-kind').querySelector('[value="simZoom"]')) {
