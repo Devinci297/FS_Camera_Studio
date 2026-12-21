@@ -151,6 +151,8 @@ void PanelWindows::keyboard(Surface s, bool focused) {
     else if (XPLMHasKeyboardFocus(id)) XPLMTakeKeyboardFocus(nullptr);
 }
 
+bool PanelWindows::hasKeyboard(Surface s) const { return wins_[s].id && XPLMHasKeyboardFocus(wins_[s].id); }
+
 void PanelWindows::fitHeight(Surface s, int height) {
     const XPLMWindowID id = wins_[s].id;
     if (!id) return;

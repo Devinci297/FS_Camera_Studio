@@ -39,6 +39,8 @@ public:
     bool shown(Surface s) const;
     // The page in `s` has a text field focused: give that window the keyboard, or hand it back to X-Plane.
     void keyboard(Surface s, bool focused);
+    // The panel has X-Plane's keyboard (a click on a browser window can give it).
+    bool hasKeyboard(Surface s) const;
     // Sets a window's content height in boxels, keeping its bottom edge (the mini dock grows upwards).
     void fitHeight(Surface s, int height);
     // Every frame: moves a window that is being dragged by its page, and hides or reveals a hover mini.

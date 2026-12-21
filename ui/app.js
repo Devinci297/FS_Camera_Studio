@@ -4415,7 +4415,7 @@
       $('mc-binding-status').hidden = true; $('mc-binding-kind').hidden = true;
       $('mc-binding-status').value = 'all'; $('mc-binding-kind').value = 'all';
       const intro = $('mc-page-bindings').querySelector('.mc-page-header p');
-      if (intro) intro.textContent = 'Each action is an X-Plane command. Use Assign key on a camera view to apply its shortcut after X-Plane exits. Other keys and controller buttons are set in X-Plane Settings > Keyboard or Joystick; search for xpcs.';
+      if (intro) intro.textContent = 'While Camera Studio shows a camera, W A S D, Q / E, Shift, the arrow keys and the Ctrl + Alt shortcuts work as in MSFS, and the mouse wheel zooms (in the cockpit, hold Alt to turn a knob with the wheel instead). Each action is also an X-Plane command. Use Assign key on a camera view to apply its shortcut after X-Plane exits. Other keys and controller buttons are set in X-Plane Settings > Keyboard or Joystick; search for xpcs.';
       $('mc-binding-search').placeholder = 'Search actions, cameras or commands';
       if (!$('mc-binding-result').textContent || $('mc-binding-result').textContent === 'Select an assignment, then test it.') setBindingResult('Copy a command, then find it in X-Plane\'s Keyboard or Joystick settings to give it a key or button. Remove the same shortcut from any conflicting command there.');
     } else if (!$('mc-binding-kind').querySelector('[value="simZoom"]')) {

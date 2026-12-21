@@ -10,6 +10,7 @@
 #include "xp_aircraft_study.hpp"
 #include <future>
 #include <chrono>
+#include "xp_keys.hpp"
 #include "xp_mouse.hpp"
 #include "xp_key_bindings.hpp"
 #include "xp_panels.hpp"
@@ -18,6 +19,7 @@
 #include "fscs/profiles/profile.hpp"
 
 #include <XPLMDataAccess.h>
+#include <XPLMDisplay.h>
 #include <XPLMDefs.h>
 #include <XPLMMenus.h>
 #include <XPLMPlanes.h>
@@ -86,6 +88,8 @@ struct Host {
     xplane::PanelWindows panels;
     std::unique_ptr<xplane::keys::Service> keys;
     std::unique_ptr<xplane::MouseLook> mouse;
+    std::unique_ptr<xplane::KeyInput> keyInput;
+    bool textFocus[2] = {false, false};  // a text field has focus in the editor / the mini
     xplane::apt::Database airports;
     bool airportsLogged = false;
     std::unique_ptr<xplane::TrafficSource> traffic;
@@ -225,6 +229,93 @@ const profiles::CameraEntry* activeCamera() {
     const auto& c = g->app->coordinator();
     if (c.ownership() != host::Ownership::Active || !c.profile()) return nullptr;
     return c.profile()->camera(c.activeCameraId());
+}
+
+// The module shows one of its cameras (X-Plane has given it the view).
+bool moduleCamera() { return g && g->app && g->app->coordinator().ownership() == host::Ownership::Active; }
+
+// The profile's keyboard bindings (xp_keys.hpp). The sniffer runs before the windows: a click on a panel (to pick a
+// camera, say) can leave that browser window with the keyboard, and the keys must still reach the camera. Typing is
+// left alone: a text field of a panel that has the keyboard, or another plugin's window with the keyboard.
+// A few lines per run in Log.txt say what became of the first keys and wheel clicks, to tell "never arrived" from
+// "arrived and refused" when someone reports that input does nothing.
+int g_traceBudget = 60;
+void trace(const std::string& text) {
+    if (g_traceBudget <= 0) return;
+    --g_traceBudget;
+    log("input: " + text);
+}
+
+int onKeySniff(char, XPLMKeyFlags flags, char vkey, void*) {
+    if (!g || !g->keyInput) return 1;
+    using xplane::PanelWindows;
+    const bool main = g->panels.hasKeyboard(PanelWindows::Main), mini = g->panels.hasKeyboard(PanelWindows::Mini);
+    const bool typing = (main && g->textFocus[PanelWindows::Main]) || (mini && g->textFocus[PanelWindows::Mini]) ||
+                        !(main || mini || XPLMHasKeyboardFocus(nullptr));
+    if (typing && !(flags & xplm_UpFlag)) {  // a key we hold is still released
+        if ((flags & xplm_DownFlag) && moduleCamera())
+            trace(main || mini ? "a key was left to a panel's text field" : "a key was left to another plugin's window (it has the keyboard)");
+        return 1;
+    }
+    const bool repeat = g->keyInput->holds(static_cast<unsigned char>(vkey));
+    const bool taken = g->keyInput->onKey(static_cast<unsigned char>(vkey), flags, moduleCamera());
+    if (taken && !repeat && (flags & xplm_DownFlag)) trace("key " + xplane::keyToken(static_cast<unsigned char>(vkey)) + " taken" + (main || mini ? " (a panel had the keyboard)" : ""));
+    return taken ? 0 : 1;
+}
+
+// X-Plane's own view commands move and zoom the module's camera while it shows one (and X-Plane's otherwise): the
+// keys and buttons set for them in X-Plane's settings keep working, whatever has the keyboard.
+struct ZoomCommand {
+    const char* name;
+    Action action;
+    XPLMCommandRef ref = nullptr;
+    bool held = false;
+};
+ZoomCommand g_zoomCommands[] = {
+    {"sim/general/zoom_in", Action::ZoomIn}, {"sim/general/zoom_out", Action::ZoomOut},
+    {"sim/general/zoom_in_fast", Action::ZoomIn}, {"sim/general/zoom_out_fast", Action::ZoomOut},
+    {"sim/general/zoom_in_slow", Action::ZoomIn}, {"sim/general/zoom_out_slow", Action::ZoomOut},
+    {"sim/general/forward", Action::MoveForward}, {"sim/general/backward", Action::MoveBack},
+    {"sim/general/left", Action::MoveLeft}, {"sim/general/right", Action::MoveRight},
+    {"sim/general/up", Action::MoveUp}, {"sim/general/down", Action::MoveDown},
+    {"sim/general/forward_fast", Action::MoveForward}, {"sim/general/backward_fast", Action::MoveBack},
+    {"sim/general/left_fast", Action::MoveLeft}, {"sim/general/right_fast", Action::MoveRight},
+    {"sim/general/up_fast", Action::MoveUp}, {"sim/general/down_fast", Action::MoveDown},
+    {"sim/general/forward_slow", Action::MoveForward}, {"sim/general/backward_slow", Action::MoveBack},
+    {"sim/general/left_slow", Action::MoveLeft}, {"sim/general/right_slow", Action::MoveRight},
+    {"sim/general/up_slow", Action::MoveUp}, {"sim/general/down_slow", Action::MoveDown},
+};
+
+int onZoomCommand(XPLMCommandRef, XPLMCommandPhase phase, void* refcon) {
+    auto* z = static_cast<ZoomCommand*>(refcon);
+    if (!g || !g->app || !z) return 1;
+    if (phase == xplm_CommandBegin) {
+        if (!moduleCamera()) return 1;
+        z->held = true;
+        g->app->hostAction(z->action, 0, true, g->now);
+        return 0;
+    }
+    if (!z->held) return 1;
+    if (phase == xplm_CommandEnd) {
+        z->held = false;
+        g->app->hostAction(z->action, 0, false, g->now);
+    }
+    return 0;
+}
+
+void registerZoomCommands() {
+    for (auto& z : g_zoomCommands) {
+        z.ref = XPLMFindCommand(z.name);
+        if (z.ref) XPLMRegisterCommandHandler(z.ref, &onZoomCommand, 1, &z);
+    }
+}
+
+void unregisterZoomCommands() {
+    for (auto& z : g_zoomCommands) {
+        if (z.ref) XPLMUnregisterCommandHandler(z.ref, &onZoomCommand, 1, &z);
+        z.ref = nullptr;
+        z.held = false;
+    }
 }
 
 int readInt(void* refcon) {
@@ -406,6 +497,8 @@ float flightLoop(float elapsedSinceLastCall, float, int, void*) {
             " apt.dat files in " + took + " s");
     }
     g->traffic->frame();
+    g->keyInput->modifiers(XPLMGetModifierKeys());
+    g->mouse->setActive(moduleCamera(), g->camera.controlling());
     std::vector<BackendEvent> events;
     g->services.dispatch([&](BackendEvent e) { events.push_back(std::move(e)); });
     g->camera.dispatch([&](BackendEvent e) { events.push_back(std::move(e)); });
@@ -424,7 +517,9 @@ void onInbound(xplane::PanelWindows::Surface surface, std::string frame) {
         const auto msg = nlohmann::json::parse(frame, nullptr, false);
         if (msg.is_object() && msg.value("action", std::string()) == "TextFocus") {
             const auto& payload = msg.contains("payload") ? msg["payload"] : nlohmann::json();
-            g->panels.keyboard(surface, payload.is_object() && payload.value("focused", false));
+            const bool focused = payload.is_object() && payload.value("focused", false);
+            g->textFocus[surface] = focused;
+            g->panels.keyboard(surface, focused);
         }
     }
     g->inbound.emplace_back(surface, std::move(frame));
@@ -479,6 +574,12 @@ bool startHost() {
     g->services.toPanels = [](const std::string& text) { if (g) g->panels.post(text); };
     g->mouse = std::make_unique<xplane::MouseLook>([](BackendEvent e) { if (g) g->services.stage(std::move(e)); });
     g->services.onNativeMouse = [](bool on) { if (g && g->mouse) g->mouse->setEnabled(on); };
+    g->keyInput = std::make_unique<xplane::KeyInput>([](BackendEvent e) { if (g) g->services.stage(std::move(e)); });
+    g->services.onInputs = [](const std::vector<std::string>& defs) { if (g && g->keyInput) g->keyInput->setDefinitions(defs); };
+    g->mouse->onZoom = [](int clicks) { return g && g->keyInput && g->keyInput->wheel(clicks); };
+    g->mouse->onWheelTrace = [](int clicks, const char* what) { trace("wheel " + std::to_string(clicks) + ": " + what); };
+    XPLMRegisterKeySniffer(&onKeySniff, 1, nullptr);
+    registerZoomCommands();
     // apt.dat is indexed in the background: nearby airports are answered once it is done.
     g->airports.start(g->xplaneRoot);
     g->services.airports = &g->airports;
@@ -503,6 +604,9 @@ void stopHost() {
     if (g->app) g->app->shutdown(g->now);
     writeMiniOpen(g->panelState, g->panels.visible(xplane::PanelWindows::Mini));
     g->services.onNativeMouse = nullptr;
+    g->services.onInputs = nullptr;
+    XPLMUnregisterKeySniffer(&onKeySniff, 1, nullptr);
+    unregisterZoomCommands();
     g->services.airports = nullptr;
     g->services.traffic = nullptr;
     g->airports.stop();
