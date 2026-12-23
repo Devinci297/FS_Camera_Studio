@@ -47,6 +47,17 @@
     'view-window': [R(5,3,14,18,5), P('M5 12H19M12 3V21')],
     'view-wheel': [C(12,16,5), C(12,16,1), P('M12 11V3M8 3H16')],
     'view-drone': [C(5,5,2.5), C(19,5,2.5), C(5,19,2.5), C(19,19,2.5), R(9.5,9.5,5,5,1), P('M7 7L9.5 9.5M17 7L14.5 9.5M7 17L9.5 14.5M17 17L14.5 14.5')],
+    'view-overhead': [P('M3 4H21L18 14H6ZM9 8V10M12 8V10M15 8V10M12 21V17M9.5 19.5L12 17L14.5 19.5')],
+    'view-pedestal': [P('M5 14H19L21 20H3ZM9 14V8M15 14V4M6.5 8H11.5M12.5 4H17.5')],
+    'view-fms': [R(4,2,16,20,2), R(7.5,5.5,9,5,1), dot(8,15), dot(12,15), dot(16,15), dot(8,18.5), dot(12,18.5), dot(16,18.5)],
+    'view-navigation': [C(12,12,9), P('M16.5 7.5L13.8 13.8L7.5 16.5L10.2 10.2Z')],
+    'view-engineer': [R(3,3,18,18,2), C(8.5,8.5,2), C(15.5,8.5,2), P('M8 14V17M12 14V17M16 14V17')],
+    'view-main-deck': [C(12,12,9), P('M3 12H21M9 15L12 18L15 15')],
+    'view-upper-deck': [C(12,12,9), P('M3 12H21M9 9L12 6L15 9')],
+    'view-presets': [P('M5 3H19V21L12 17L5 21ZM12 6.5V13.5M8.5 11L12 8.5L15.5 11')],
+    'view-motion': [P('M4.5 7A9 9 0 0 1 19.5 7V3M19.5 17A9 9 0 0 1 4.5 17V21M12 7.5V16.5M7.5 13L12 10.5L16.5 13')],
+    'view-taxi-sign': [R(2,4,20,11,1), P('M7 15V21M17 15V21M7 9.5H16M13.5 7L16 9.5L13.5 12')],
+    'view-engine': [C(12,12,9), C(12,12,2.5), P('M12 9.5V3M12 14.5V21M14.2 10.7L19.8 7.5M9.8 13.3L4.2 16.5M14.2 13.3L19.8 16.5M9.8 10.7L4.2 7.5')],
     aperture: [C(12, 12, 9.5), P('M15.64 14.1 6.22 19.54M12 16.2 2.58 10.76M8.36 14.1V3.22M8.36 9.9l9.42-5.44M12 7.8l9.42 5.44M15.64 9.9v10.88')],
     plane: [P('M12 2.5c.9 0 1.5 1 1.5 2.2v4.8l7.5 4.5v2l-7.5-2.2V18l2.5 2v1.5L12 20.6l-4 .9V20l2.5-2v-4.2L3 16v-2l7.5-4.5V4.7c0-1.2.6-2.2 1.5-2.2z')],
     map: [P('M3 6.5 9 4l6 2.5L21 4v13.5L15 20l-6-2.5L3 20z'), P('M9 4v13.5M15 6.5V20')],
@@ -100,7 +111,7 @@
 
   const SVG_NS = 'http://www.w3.org/2000/svg';
 
-  const PICKER_NAMES = ["camera", "view-cockpit", "view-instrument", "view-controls", "view-seat", "view-window", "view-front", "plane", "view-wing", "view-tail", "view-wheel", "view-orbit", "view-walkaround", "view-flyby", "view-cinematic", "view-spotting", "view-runway", "view-gate", "view-apron", "view-taxiway", "view-tower", "map-pin", "view-move-horizontal", "view-move-vertical", "view-move-depth", "view-pitch", "view-yaw", "view-roll", "save", "copy", "paste", "rotate-ccw", "plus", "star", "keyboard", "mouse", "head-tracking", "aircraft-tracking", "auto-switch", "settings-2"];
+  const PICKER_NAMES = ["camera", "view-cockpit", "view-instrument", "view-controls", "view-seat", "view-window", "view-overhead", "view-pedestal", "view-fms", "view-navigation", "view-engineer", "view-main-deck", "view-upper-deck", "view-presets", "view-front", "plane", "view-wing", "view-tail", "view-wheel", "view-engine", "view-motion", "view-orbit", "view-walkaround", "view-flyby", "view-cinematic", "view-spotting", "view-runway", "view-gate", "view-apron", "view-taxiway", "view-taxi-sign", "view-tower", "map-pin", "view-move-horizontal", "view-move-vertical", "view-move-depth", "view-pitch", "view-yaw", "view-roll", "save", "copy", "paste", "rotate-ccw", "plus", "star", "keyboard", "mouse", "head-tracking", "aircraft-tracking", "auto-switch", "settings-2"];
   // SVGs inherit the exact camera/category color and remain sharp at mini-panel sizes.
   function tint(svg, color) { if(svg)svg.style.color=color || ''; }
 

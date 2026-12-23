@@ -124,9 +124,13 @@
   const glanceOf = view => (typeof view.glance === 'boolean' ? view.glance : glanceDefault(view));
   /** The glance on screen, or null: {cameraId, returnCameraId, held}. */
   const glanceState = () => (S.active && S.active.glance && S.active.glance.cameraId === S.active.cameraId && S.ownership.state === 'Active' ? S.active.glance : null);
-  // Icons stored automatically before walkaround, fly-by and cinematic had their own: the name's newer icon wins
+  // Icons stored automatically before these views and categories had their own: the name's newer icon wins
   // unless the user picked the icon (iconCustomized).
-  const SHARED_AUTO_ICONS = { 'view-orbit': ['view-walkaround', 'view-flyby', 'view-cinematic'], 'view-wheel': ['view-walkaround'] };
+  const SHARED_AUTO_ICONS = {
+    'view-orbit': ['view-walkaround', 'view-flyby', 'view-cinematic', 'view-motion'], 'view-wheel': ['view-walkaround'],
+    'view-runway': ['view-spotting'], 'view-taxiway': ['view-taxi-sign'], 'view-seat': ['view-window'],
+    'folder-open': ['view-overhead', 'view-pedestal', 'view-fms', 'view-navigation', 'view-engineer', 'view-main-deck', 'view-upper-deck', 'view-presets', 'view-engine', 'star'],
+  };
   function entityIcon(entity, isCategory) {
     const legacy = entity.airportIcao && !entity.iconCustomized && (!entity.icon || entity.icon === 'map-pin' || entity.icon === 'camera');
     const named = viewIcon(entity.name, isCategory), upgraded = !entity.iconCustomized && (SHARED_AUTO_ICONS[entity.icon] || []).indexOf(named) >= 0;
@@ -2178,8 +2182,8 @@
     draw();
   }
   function addStudiedWalkaround(study,plan,includeMotion) {
-    const group={id:M.uuid(),name:'External motion',icon:'view-orbit',cameraIds:[]};
-    const walk={id:M.uuid(),name:'Walkaround inspection',icon:'view-wheel',cameraIds:[]},ops=[];
+    const group={id:M.uuid(),name:'External motion',icon:'view-motion',cameraIds:[]};
+    const walk={id:M.uuid(),name:'Walkaround inspection',icon:'view-walkaround',cameraIds:[]},ops=[];
     const insert=(cat,name,mode,pos,heading,pitch)=>{
       const view=newCamera(cat.id,name);view.mode=mode;view.interaction=false;view.trackingPolicy='off';
       view.requiredCapabilities=[];view.positionMetersFRD=pos;view.orientationCameraToAnchorXYZW=M.quatFromHpb(heading,pitch,0);

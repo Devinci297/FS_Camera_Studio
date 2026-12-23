@@ -28,6 +28,26 @@ const assert=require('node:assert/strict'),path=require('node:path');
   await setIcons({'Walkaround':{icon:'view-wheel',iconCustomized:true},'Fly-by':{icon:'view-orbit',iconCustomized:true}});
   await page.waitForTimeout(200);
   assert.deepEqual(await shown(),{walk:'view-wheel',orbit:'view-orbit',flyby:'view-orbit'},'chosen icons stay');
+
+  // Every category the app generates has an icon of its own, also when an older profile stored the shared one.
+  const generated={'Cockpit':'view-cockpit','Instruments':'view-instrument','Controls':'view-controls','Overhead':'view-overhead','Pedestal':'view-pedestal','FMS':'view-fms',
+   'Navigation':'view-navigation','Engineer':'view-engineer','Cabin':'view-seat','Cabin windows':'view-window','Main deck':'view-main-deck','Upper deck':'view-upper-deck',
+   'Aircraft presets':'view-presets','Exterior':'plane','Wing cameras':'view-wing','External motion':'view-motion','Walkaround inspection':'view-walkaround','Drones':'view-drone',
+   'Landing gear':'view-wheel','Engines':'view-engine','Runways':'view-runway','Spotting':'view-spotting','Gates':'view-gate','Apron':'view-apron','Taxi signs':'view-taxi-sign',
+   'Taxiway intersections':'view-taxiway','Tower':'view-tower'};
+  assert.equal(new Set(Object.values(generated)).size,Object.keys(generated).length,'no two generated categories share an icon');
+  const named=await page.evaluate(names=>names.map(n=>[n,FSCCameraPlan.viewIcon(n,true)]),Object.keys(generated));
+  assert.deepEqual(Object.fromEntries(named),generated);
+  assert.ok(await page.evaluate(icons=>icons.every(n=>FSCIcons.names.indexOf(n)>=0),Object.values(generated)),'every icon is drawn');
+  const stored={'Overhead':'folder-open','Main deck':'folder-open','Cabin windows':'view-seat','Spotting':'view-runway','External motion':'view-orbit','Taxi signs':'view-taxiway'};
+  await page.evaluate(stored=>{const p=FSCApp.state.working.profile,from=p.categories.find(g=>g.name==='External');
+   Object.keys(stored).forEach(name=>{const g=structuredClone(from);g.id=crypto.randomUUID();g.name=name;g.icon=stored[name];delete g.defaultCameraId;
+    g.cameraIds=g.cameraIds.map(id=>{const c=structuredClone(p.cameras.find(c=>c.id===id));c.id=crypto.randomUUID();c.categoryId=g.id;p.cameras.push(c);return c.id;});p.categories.push(g);});
+   FSCDemo.setOwnership('Observing');},stored);
+  await page.waitForTimeout(200);
+  for(const name of Object.keys(stored))assert.equal(await iconOf(name),generated[name],name+' stored with the shared icon');
+  // Camera names keep their icons: they also decide which cameras are glance views.
+  assert.deepEqual(await page.evaluate(()=>['Overhead','Navigation','FMS'].map(n=>FSCCameraPlan.viewIcon(n,false))),['camera','camera','camera']);
   assert.deepEqual(errors,[]);
   console.log('Category icons: distinct walkaround / orbit / fly-by / cinematic icons, pickable, legacy automatic icons upgraded, chosen icons kept passed.');
  }finally{await browser.close();}

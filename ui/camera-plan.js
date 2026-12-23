@@ -84,6 +84,20 @@
   }
   function viewIcon(name, isCategory) {
     const text = (name || '').toLowerCase();
+    // Category-only words. Camera names skip these because their automatic icon also decides Glance view.
+    if (isCategory) {
+      if (/taxi.*\bsigns?\b/.test(text)) return 'view-taxi-sign';
+      if (/overhead/.test(text)) return 'view-overhead';
+      if (/pedestal|thrust|quadrant/.test(text)) return 'view-pedestal';
+      if (/\bfm[cs]\b|\bm?cdu\b/.test(text)) return 'view-fms';
+      if (/\bnav(igation)?\b/.test(text)) return 'view-navigation';
+      if (/\bengineer\b/.test(text)) return 'view-engineer';
+      if (/main deck|lower deck/.test(text)) return 'view-main-deck';
+      if (/upper deck/.test(text)) return 'view-upper-deck';
+      if (/window/.test(text)) return 'view-window';
+      if (/\bpresets?\b/.test(text)) return 'view-presets';
+      if (/\bmotion\b/.test(text)) return 'view-motion';
+    }
     if (/runway|threshold|approach/.test(text)) return 'view-runway';
     if (/gate|jetway/.test(text)) return 'view-gate';
     if (/apron|parking|ramp/.test(text)) return 'view-apron';
@@ -106,6 +120,8 @@
     if (/drone/.test(text)) return 'view-drone';
     if (/pilot|cockpit|flight deck|landing/.test(text)) return 'view-cockpit';
     if (/exterior|external/.test(text)) return 'plane';
+    if (isCategory && /\bengines?\b/.test(text)) return 'view-engine';
+    if (isCategory && /favou?rite/.test(text)) return 'star';
     return isCategory ? 'folder-open' : 'camera';
   }
   function newCamera(categoryId, name, template) {

@@ -82,7 +82,7 @@ json generate(const json& f,const json& o,std::vector<std::string>& notes) {
    if(std::max({std::abs(pos.x),std::abs(pos.y),std::abs(pos.z)})>core::kMaxPositionMeters) return;
    const auto catId=stableId(code+":"+group), id=stableId(code+":"+key);
    if(!generatedIds.insert(id).second)return;
-   const char* iconName=group=="Runways"||group=="Spotting"?"view-runway":group=="Gates"?"view-gate":group=="Apron"?"view-apron":group=="Tower"?"view-tower":"view-taxiway";
+   const char* iconName=group=="Runways"?"view-runway":group=="Spotting"?"view-spotting":group=="Taxi signs"?"view-taxi-sign":group=="Gates"?"view-gate":group=="Apron"?"view-apron":group=="Tower"?"view-tower":"view-taxiway";
    json* cat=nullptr;for(auto& c:doc["categories"])if(js::str(c,"id")==catId)cat=&c;
    if(!cat){doc["categories"].push_back({{"id",catId},{"name",group},{"icon",iconName},{"airportIcao",code},{"cameraIds",json::array()}});cat=&doc["categories"].back();}
    auto delta=target-pos;auto q=core::Quat::fromPbh({-std::atan2(delta.z,std::hypot(delta.x,delta.y))/core::kDegToRad,0,std::atan2(delta.y,delta.x)/core::kDegToRad});
