@@ -260,6 +260,7 @@ struct AirportRig {
  void frame(int n=1){for(int i=0;i<n;++i){t+=1.0/60;app.update(t);}}
  void at(double lat,double lon){app.onEvent(be::AircraftPosition{lat,lon,100},t);}
  void sceneryList(json airports){app.onEvent(be::AirportList{std::move(airports),true},t);}
+ void hostSetting(const std::string& key,json value){auto settings=snapshot()["working"]["settings"];settings["host"][key]=std::move(value);panel("UpdateDraft",{{"ops",{{{"op","setSettings"},{"settings",settings}}}}},app.draftRevision());}
  // Answers the latest automatic facility request for `code`, as the simulator would.
  bool answer(const std::string& code,const json& facility,const std::string& error=""){
   for(auto it=services.airportRequests.rbegin();it!=services.airportRequests.rend();++it)if(it->first==code){app.onEvent(be::AirportFacility{it->second,facility,error},t);return true;}
@@ -279,7 +280,7 @@ void arriveAtKaaa(AirportRig& m){
 }
 
 TEST_CASE("airports: temporary set loads within radius, is never stored or dirty, and unloads outside") {
- AirportRig m;arriveAtKaaa(m);
+ AirportRig m;m.hostSetting("airportAutoSave",false);m.panel("CommitChanges");arriveAtKaaa(m);
  auto snap=m.snapshot();
  CHECK_EQ(snap["airports"]["loaded"],json("KAAA"));CHECK(snap["airports"]["transient"].get<bool>());CHECK(snap["airports"]["autoGenerate"].get<bool>());
  CHECK_EQ(snap["airports"]["loadedName"],json("Test airport"));
@@ -306,7 +307,7 @@ TEST_CASE("airports: temporary set loads within radius, is never stored or dirty
 }
 
 TEST_CASE("airports: temporary facility data is cached for the session and discovery is rate limited") {
- AirportRig m;arriveAtKaaa(m);
+ AirportRig m;m.hostSetting("airportAutoSave",false);arriveAtKaaa(m);
  m.frame(600);CHECK_EQ(m.requestsFor("KAAA"),std::size_t{1});CHECK_EQ(m.services.nearbyRequests,1);
  // Leaving and coming back regenerates from the cache without asking scenery again.
  m.at(42,-90);m.frame(130);CHECK_EQ(m.loaded(),std::string(""));
@@ -332,13 +333,13 @@ TEST_CASE("airports: temporary facility data is cached for the session and disco
 
 TEST_CASE("airports: a saved set always wins over a temporary one") {
  AirportRig m;
- // A saved KBBB about 6 NM away is within the 25 NM radius: no temporary set is generated for KAAA.
- m.at(40,-90);
+ // A saved KBBB about 3 NM away is within the 25 NM radius: passing over KAAA generates nothing.
+ m.app.onEvent(be::AircraftPosition{40,-90,3000},m.t);
  m.panel("PreviewAirportSource",{{"facility",airportFixture("KBBB",40.1)}});auto preview=m.lastEvent("AirportPreview")["payload"]["profile"];
  json ids=json::array();for(const auto& c:preview["cameras"])ids.push_back(c["id"]);m.panel("SaveAirportPreview",{{"icao","KBBB"},{"cameraIds",ids}});
  m.frame(130);m.sceneryList(json::array({sceneryAirport("KAAA",40)}));m.frame(130);
  json snap=m.snapshot();CHECK_EQ(snap["airports"]["loaded"],json("KBBB"));CHECK(!snap["airports"]["transient"].get<bool>());
- CHECK_EQ(m.requestsFor("KAAA"),std::size_t{0});CHECK_EQ(m.services.nearbyRequests,0);
+ CHECK_EQ(m.requestsFor("KAAA"),std::size_t{0});
  // A temporary set gives way as soon as a saved set for the same airport exists.
  AirportRig n;arriveAtKaaa(n);snap=n.snapshot();CHECK(snap["airports"]["transient"].get<bool>());
  n.panel("PreviewAirportSource",{{"facility",airportFixture()},{"options",{{"runways",false},{"spotting",false},{"parking",false},{"taxi",false}}}});
@@ -390,4 +391,63 @@ TEST_CASE("airports: turning airportAutoGenerate off unloads and stops temporary
  m.frame(130);CHECK(m.answer("KAAA",airportFixture()));CHECK_EQ(m.loaded(),std::string("KAAA"));
  settings["host"]["airportAutoGenerate"]=false;m.panel("UpdateDraft",{{"ops",{{{"op","setSettings"},{"settings",settings}}}}},m.app.draftRevision());
  m.frame(130);CHECK_EQ(m.loaded(),std::string(""));
+}
+
+TEST_CASE("airports: the first visit to an airport without cameras creates and saves them once") {
+ AirportRig m;arriveAtKaaa(m);
+ CHECK(m.snapshot()["airports"]["transient"].get<bool>());CHECK(!m.storedAirport("KAAA"));
+ const auto first=m.snapshot();std::vector<std::string> before;for(const auto& c:first["working"]["profile"]["cameras"])before.push_back(c["id"]);
+ // Saved without a request once the airport's code is settled, with the same camera IDs.
+ m.frame(900);CHECK(m.storedAirport("KAAA"));
+ auto snap=m.snapshot();CHECK_EQ(snap["airports"]["loaded"],json("KAAA"));CHECK(!snap["airports"]["transient"].get<bool>());CHECK(!m.app.dirty());
+ std::vector<std::string> after;for(const auto& c:snap["working"]["profile"]["cameras"])after.push_back(c["id"]);
+ CHECK(!after.empty());CHECK(after==before);
+ // Once: later checks and visits write nothing more.
+ const auto writes=m.storage.writes;m.frame(900);m.at(42,-90);m.frame(130);m.at(40,-90);m.frame(900);
+ CHECK_EQ(m.loaded(),std::string("KAAA"));CHECK_EQ(m.storage.writes,writes);
+}
+
+TEST_CASE("airports: an automatically saved set is not dirtied by an unrelated edit") {
+ AirportRig m;arriveAtKaaa(m);m.frame(900);CHECK(m.storedAirport("KAAA"));
+ // An edit and its undo pass every camera of the open library through the draft.
+ auto cam=m.snapshot()["working"]["profile"]["cameras"][0];auto renamed=cam;renamed["name"]="Renamed";
+ m.panel("UpdateDraft",{{"ops",{{{"op","setCamera"},{"camera",renamed}}}}},m.app.draftRevision());CHECK(m.app.dirty());
+ m.panel("UpdateDraft",{{"ops",{{{"op","setCamera"},{"camera",cam}}}}},m.app.draftRevision());CHECK(!m.app.dirty());
+}
+
+TEST_CASE("airports: a saved neighbour does not stop a new airport from getting its cameras") {
+ AirportRig m;arriveAtKaaa(m);m.frame(900);CHECK(m.storedAirport("KAAA"));
+ // KCCC is 1.8 NM from the saved KAAA, inside its 2 NM hysteresis as well.
+ m.at(40.03,-90);m.sceneryList(json::array({sceneryAirport("KAAA",40),sceneryAirport("KCCC",40.03)}));m.frame(130);
+ CHECK_EQ(m.loaded(),std::string("KAAA"));CHECK_EQ(m.requestsFor("KCCC"),std::size_t{1});
+ CHECK(m.answer("KCCC",airportFixture("KCCC",40.03)));
+ CHECK_EQ(m.loaded(),std::string("KCCC"));CHECK_EQ(m.snapshot()["airports"]["nearby"].size(),std::size_t{2});
+ m.frame(900);CHECK(m.storedAirport("KCCC"));CHECK_EQ(m.loaded(),std::string("KCCC"));
+ CHECK(!m.snapshot()["airports"]["transient"].get<bool>());CHECK(!m.app.dirty());
+}
+
+TEST_CASE("airports: only the airport the aircraft is at is saved, under its final code") {
+ // Overflight: views are generated, nothing is stored.
+ AirportRig high;high.app.onEvent(be::AircraftPosition{40,-90,3000},high.t);high.frame(130);
+ high.sceneryList(json::array({sceneryAirport("KAAA",40)}));high.frame(130);CHECK(high.answer("KAAA",airportFixture()));high.frame(900);
+ CHECK_EQ(high.loaded(),std::string("KAAA"));CHECK(!high.storedAirport("KAAA"));
+ // Nearby but not there.
+ AirportRig away;away.at(40.1,-90);away.frame(130);away.sceneryList(json::array({sceneryAirport("KAAA",40)}));away.frame(130);
+ CHECK(away.answer("KAAA",airportFixture()));away.frame(900);CHECK_EQ(away.loaded(),std::string("KAAA"));CHECK(!away.storedAirport("KAAA"));
+ // A short scenery ident is replaced by the ICAO code before anything is stored.
+ AirportRig ident;ident.at(40,-90);ident.frame(130);ident.sceneryList(json::array({sceneryAirport("AAA",40)}));ident.frame(130);
+ CHECK(ident.answer("AAA",airportFixture("AAA")));ident.frame(130);CHECK(!ident.storedAirport("AAA"));
+ ident.app.onEvent(be::AirportIdentity{"AAA","K1","KAAA",40,-90},ident.t);ident.frame(130);CHECK(ident.answer("KAAA",airportFixture()));
+ ident.frame(900);CHECK(ident.storedAirport("KAAA"));CHECK(!ident.storedAirport("AAA"));CHECK_EQ(ident.loaded(),std::string("KAAA"));
+ // A helipad next to the aircraft is not the airport.
+ AirportRig pad;auto heli=airportFixture("HPAD",40);heli["runways"]=json::array();
+ pad.at(40,-90);pad.frame(130);pad.sceneryList(json::array({sceneryAirport("HPAD",40),sceneryAirport("KDDD",40.02)}));pad.frame(130);
+ CHECK(pad.answer("HPAD",heli));pad.frame(130);CHECK(pad.answer("KDDD",airportFixture("KDDD",40.02)));pad.frame(900);
+ CHECK(!pad.storedAirport("HPAD"));CHECK(pad.storedAirport("KDDD"));
+}
+
+TEST_CASE("airports: a deleted automatic set is not created again in the same session") {
+ AirportRig m;arriveAtKaaa(m);m.frame(900);CHECK(m.storedAirport("KAAA"));
+ std::string id;for(const auto& [key,rec]:m.app.repository().committed().profiles)if(fscs::js::str(rec.current,"scope")=="airport")id=key;
+ m.panel("DeleteProfile",{{"profileId",id}});m.frame(900);CHECK(!m.storedAirport("KAAA"));
 }

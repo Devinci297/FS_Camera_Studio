@@ -263,8 +263,8 @@ marks settings as unsaved.
 switching remains independent of each camera. Airport defaults include `airportTrackingHorizonGuard` (true),
 `airportAutoZoomEnabled` (false), `airportAutoZoomFrameMeters` (40), `airportAutoZoomMinFovDeg` (10),
 `airportAutoZoomMaxFovDeg` (90), `airportAutoZoomResponseSeconds` (1), and `airportCategoryHeights`
-(`runways`, `gates`, `apron`, `taxi`: 3; `tower`: 35 meters), and `airportAutoGenerate` (true): temporary airport
-sets, below.
+(`runways`, `gates`, `apron`, `taxi`: 3; `tower`: 35 meters), `airportAutoGenerate` (true) and `airportAutoSave`
+(true): generated airport sets, below.
 
 Airport cameras may store `airportHeight: {category, baseAltitudeMeters, minimumMeters}` and sparse
 `airportOverrides` with `heightMeters`, `aircraftTracking`, `trackingHorizonGuard`, `autoZoomEnabled`,
@@ -272,17 +272,19 @@ Airport cameras may store `airportHeight: {category, baseAltitudeMeters, minimum
 Missing properties inherit global defaults. Overrides are removed from non-airport cameras. See
 [airport settings](airport-camera-settings.md) for terrain readback, horizon behavior and height migration.
 
-**Temporary airport sets.** While `airportAutoGenerate` is on and no saved airport set is within
-`airportRadiusNm`, the module generates the nearest scenery airport's views in memory (the same generator as
+**Generated airport sets.** While `airportAutoGenerate` is on and no saved airport set is within
+`airportRadiusNm`, or the aircraft is at an airport without one (nearest within 2.5 NM with a runway, and under
+150 m above it), the module generates the nearest scenery airport's views in memory (the same generator as
 `PreviewAirports`, with automatic options: every runway end with spotting views, at most 4 gates/stands chosen
 by spread, the tower or a virtual tower, no taxi intersections) and loads them under Airport exactly like a
-saved set: same profile shape, stable generated IDs, the same radius, 2 NM hysteresis and pinning. They are never
-written to storage, never count as unsaved changes and are not included by `CommitChanges`; edits stay in memory
-for the session. A saved set always wins: for the same airport it replaces the temporary one, and any saved set
-in range suppresses temporary generation. Scenery is listed at most every 30 s and only after 3 NM of movement;
+saved set: same profile shape, stable generated IDs, the same radius, 2 NM hysteresis and pinning. With
+`airportAutoSave` on, the set of the airport the aircraft is at is stored once per session, after its ICAO code is
+resolved (or 10 s after the scenery list); the `CommitCompleted` report has `automatic: true`. Until then a set is
+temporary: it is not written to storage, never counts as unsaved changes and is not included by `CommitChanges`;
+edits stay in memory for the session. A saved set for the same airport always replaces the temporary one. Scenery is listed at most every 30 s and only after 3 NM of movement;
 each airport's facility data is requested once (airport, runways and parking only) and cached for the session,
 including "no scenery data" (a timed-out request is retried after 60 s). `Snapshot.airports` and
-`AirportsChanged` carry `transient` (the loaded set is temporary), `autoGenerate` and `loadedName`; nearby
+`AirportsChanged` carry `transient` (the loaded set is temporary), `autoGenerate`, `autoSave` and `loadedName`; nearby
 entries for a temporary set have `transient: true`. `SaveTemporaryAirport` stores it.
 
 ## 3. Transport

@@ -278,7 +278,7 @@ json defaultSettingsDocument() {
     json doc = {{"schemaVersion", kSettingsSchemaVersion},
             {"ui", {{"shortcuts", true}, {"contrast", false}, {"backups", true}, {"remember", true}, {"precision", "normal"},
                     {"theme", "dark"}, {"reducedMotion", false}, {"miniEnabled", true}, {"miniHover", true}, {"miniPinned", false}, {"miniOpacity", 0.65}, {"mainOpacity", 1.0}, {"nameDisplay", "both"}}},
-            {"host", {{"allowUnqualifiedAdapter", false}, {"lookSpeedDegPerSec", 60.0}, {"moveSpeedMetersPerSec", 0.5}, {"airportRadiusNm", 25.0}, {"mouseSensitivity", 1.0}, {"mouseSmoothingMs", 55.0}, {"mouseLookEnabled", true}, {"mouseInvertY", false}, {"globalHeadTrackingEnabled", false}, {"globalAircraftTracking", "both"}, {"airportTrackingHorizonGuard", true}, {"airportAutoZoomEnabled", false}, {"airportAutoZoomFrameMeters", 40.0}, {"airportAutoZoomMinFovDeg", 10.0}, {"airportAutoZoomMaxFovDeg", 90.0}, {"airportAutoZoomResponseSeconds", 1.0}, {"airportCategoryHeights", {{"runways",3.0},{"gates",3.0},{"apron",3.0},{"taxi",3.0},{"tower",35.0}}}, {"airportAutoGenerate", true}, {"binocularsFovDeg", 10.0}}}};
+            {"host", {{"allowUnqualifiedAdapter", false}, {"lookSpeedDegPerSec", 60.0}, {"moveSpeedMetersPerSec", 0.5}, {"airportRadiusNm", 25.0}, {"mouseSensitivity", 1.0}, {"mouseSmoothingMs", 55.0}, {"mouseLookEnabled", true}, {"mouseInvertY", false}, {"globalHeadTrackingEnabled", false}, {"globalAircraftTracking", "both"}, {"airportTrackingHorizonGuard", true}, {"airportAutoZoomEnabled", false}, {"airportAutoZoomFrameMeters", 40.0}, {"airportAutoZoomMinFovDeg", 10.0}, {"airportAutoZoomMaxFovDeg", 90.0}, {"airportAutoZoomResponseSeconds", 1.0}, {"airportCategoryHeights", {{"runways",3.0},{"gates",3.0},{"apron",3.0},{"taxi",3.0},{"tower",35.0}}}, {"airportAutoGenerate", true}, {"airportAutoSave", true}, {"binocularsFovDeg", 10.0}}}};
     const HostSettings defaults;
     doc["host"].update({{"wheelZoomPercent", defaults.wheelZoomPercent},
                         {"wheelZoomSmoothingMs", defaults.wheelZoomSmoothingMs}});
@@ -459,6 +459,7 @@ json normalizeSettings(const json& doc) {
                         {"cinematicCockpitWeight", h.cinematicCockpitWeight}, {"cinematicCuts", h.cinematicCuts},
                         {"cinematicDrift", h.cinematicDrift}});
     out["host"]["airportAutoGenerate"] = h.airportAutoGenerate;
+    out["host"]["airportAutoSave"] = h.airportAutoSave;
     out["host"].update({{"spottingRadiusNm", h.spottingRadiusNm}, {"autoSpotHoldSeconds", h.autoSpotHoldSeconds}});
     out["host"]["spottingSpots"] = normalizeSpottingSpots(js::get(js::object(doc, "host"), "spottingSpots"));
     out["host"].update({{"gamepadSticksEnabled", h.gamepadSticksEnabled}, {"gamepadBlocksAircraft", h.gamepadBlocksAircraft},
@@ -489,6 +490,7 @@ HostSettings parseHostSettings(const json& doc) {
     const auto& heights=js::object(host,"airportCategoryHeights");
     for (auto& entry : s.airportCategoryHeights) entry.second=std::clamp(js::num(heights,entry.first.c_str(),entry.second),0.,1000.);
     s.airportAutoGenerate = js::boolean(host, "airportAutoGenerate", true);
+    s.airportAutoSave = js::boolean(host, "airportAutoSave", true);
     s.mouseInvertY = js::boolean(host, "mouseInvertY", false);
     s.lookSpeedDegPerSec = std::clamp(js::num(host, "lookSpeedDegPerSec", 60.0), 5.0, 360.0);
     s.moveSpeedMetersPerSec = std::clamp(js::num(host, "moveSpeedMetersPerSec", 0.5), 0.05, 20.0);

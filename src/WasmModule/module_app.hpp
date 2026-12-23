@@ -201,8 +201,14 @@ private:
     bool cinematicOn_ = false, cinematicSuspended_ = false;
     std::uint64_t cinematicRecalls_ = 0;
     std::string cinematicReason_, cinematicEmitted_;
-    // Temporary airport sets (airports.cpp): generated in memory, never stored until saved.
+    // Generated airport sets (airports.cpp): made in memory, stored once the aircraft is at the airport or by Save.
     bool airportAutoGenerate() const;
+    bool airportAutoSave() const;
+    bool hasSavedAirport(const std::string& code, const profiles::airport::Geo& at) const;
+    void autoSaveAirport(const std::string& code, double now);
+    std::set<std::string> autoSavedAirports_;  // tried this session, so a deleted set or a failed save is not repeated
+    std::string autoSaveDue_;                  // found by transientAirportList, saved at the end of refreshAirports
+    double facilitiesAt_=-1000;                // when the last complete scenery list arrived
     json transientAirportList(json savedNearby, double now);
     void requestAutoAirport(const std::string& code, double now);
     bool autoAirportFacility(const backend_event::AirportFacility& e, double now);

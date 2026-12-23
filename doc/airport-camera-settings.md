@@ -15,9 +15,13 @@ Auto zoom affects airport cameras only. It does not alter saved/manual FOV. Turn
 
 MSFS can lift an airport camera above terrain or buildings through [`FS_CAMERA_FLAG_ABOVE_GROUND`](https://docs.flightsimulator.com/msfs2024/html/6_Programming_APIs/WASM/Camera_API/FsCameraFlag.htm). Tracking and zoom read the current world camera position after a submitted move has settled, so their height calculations use the reported altitude rather than the requested scenery elevation. Readback from another location, invalid data, and unavailable reads are ignored. This does not rewrite saved camera heights. Horizon protection is a framing preference, not a terrain visibility test; it cannot make an aircraft visible through a hill or building.
 
-## Temporary airport cameras
+## Automatic airport cameras
 
-Settings > Airport defaults > **Temporary airport cameras** (on by default). Near an airport that has no saved camera set, Camera Studio creates its views in memory from the installed scenery and shows them under **Airport** like a saved set, marked **Temporary — Save to keep** in the library. They are not written to disk and are not part of Save all changes. Choose **Save** on that notice to keep them: they become a normal saved airport set with the same camera IDs, so the active view and view bindings carry over. Any saved set always wins: a saved set for the same airport replaces the temporary one, and while a saved airport is within the nearby radius no temporary set is created. Turning the setting off unloads the temporary set.
+Settings > Airport defaults > **Create airport cameras automatically** (on by default). Near an airport that has no saved camera set, Camera Studio creates its views from the installed scenery and shows them under **Airport** like a saved set.
+
+**Save new airport cameras automatically** (on by default) keeps them the first time you are at that airport: within 2.5 NM of it and less than 150 m above field elevation. They become a normal saved airport set that you can edit. This happens once per airport, also when a neighbouring airport already has saved cameras, and never changes a set you already have. Airports you only fly past are not saved. If you delete a set that was saved automatically, it is not created again until the simulator is restarted.
+
+Before that point, or with automatic saving off, the set is marked **Temporary — Save to keep** in the library. A temporary set is not written to disk and is not part of Save all changes. Choose **Save** on that notice to keep it: the camera IDs stay the same, so the active view and view bindings carry over. A saved set for the same airport always replaces a temporary one. While another saved airport is within the nearby radius, new views are created only for an airport you are at. Turning creation off unloads the temporary set.
 
 Automatic sets are kept small: every runway end (threshold, approach and overview views), two spotting views per runway end, at most four gates or stands spread across the apron (gates first), and the tower. They do not include taxi intersections. Scenery data for each airport is read once per session.
 

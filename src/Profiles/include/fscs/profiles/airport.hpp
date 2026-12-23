@@ -24,6 +24,10 @@ constexpr double kGlidepathDeg = 3;
 constexpr double kApproachBelowGlidepathMeters = 90;
 constexpr double kVirtualTowerAbeamMeters = 300;    // beside the longest runway's midpoint
 constexpr std::int64_t kAutoParkingLimit = 4;       // gates/stands in an automatic set, chosen by spread
+// "At" an airport, for creating its first camera set: near its reference point and close to field elevation,
+// so passing over an airport never stores anything.
+constexpr double kAtAirportNm = 2.5;
+constexpr double kAtAirportHeightMeters = 150;
 // Generation options for automatic (temporary) airport sets: tower, every runway end with spotting views
 // and a few spread-out stands. No taxi intersections, so it stays cheap enough to run unprompted.
 json automaticOptions(const json& categoryHeights);

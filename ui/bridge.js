@@ -661,6 +661,8 @@
     // The demo aircraft starts away from the airport; FSCDemo.arriveAtAirport() (or ?demoAirport=1) parks it at KDEM.
     const demoAirport = { icao: 'KDEM', name: 'Demo Field', transient: true, saved: null, generated: demoAirportSet('KDEM'),
       nearby: typeof location !== 'undefined' && /[?&]demoAirport=1\b/.test(location.search || '') };
+    // Tagged as the module's generator does, so an untouched saved set compares equal to its draft.
+    ['categories', 'cameras'].forEach(list => demoAirport.generated[list].forEach(item => { item.airportIcao = demoAirport.icao; }));
     demoAirport.profile = clone(demoAirport.generated);
     // Like the module: a temporary set loads only while Settings > Airport defaults allows it; a saved one always loads.
     const airportLoaded = () => demoAirport.nearby && (!demoAirport.transient || !m.working || m.working.settings.host.airportAutoGenerate !== false);
@@ -677,11 +679,11 @@
       demoAirport.profile = { categories: doc.categories.filter(isDemoAirport), cameras: doc.cameras.filter(isDemoAirport) };
       return Object.assign({}, doc, { categories: doc.categories.filter(c => !isDemoAirport(c)), cameras: doc.cameras.filter(c => !isDemoAirport(c)) });
     }
-    const airportDirty = () => Boolean(demoAirport.saved) && !same(demoAirport.profile, demoAirport.saved);
+    const airportDirty = () => Boolean(demoAirport.saved) && ['categories', 'cameras'].some(list => !same(demoAirport.profile[list], demoAirport.saved[list]));
     function airportsPayload() {
       const loaded = airportLoaded() ? demoAirport.icao : '', host = m.working ? m.working.settings.host : {};
       return { scope: 'global', autoSwitch: false, loaded, loadedName: loaded ? demoAirport.name : '', pinned: '', transient: Boolean(loaded) && demoAirport.transient,
-        autoGenerate: host.airportAutoGenerate !== false, radiusNm: host.airportRadiusNm || 25, positionKnown: true,
+        autoGenerate: host.airportAutoGenerate !== false, autoSave: host.airportAutoSave !== false, radiusNm: host.airportRadiusNm || 25, positionKnown: true,
         nearby: loaded ? [{ icao: demoAirport.icao, name: demoAirport.name, distanceNm: 0.4, transient: demoAirport.transient }] : [],
         facilities: demoAirport.nearby ? [{ icao: demoAirport.icao, region: 'K1', lat: 40, lon: -90, altitude: 100 }] : [], worldStatus: 'Preview - world coordinates need in-sim qualification' };
     }
@@ -1757,6 +1759,12 @@
         if (demoAirport.nearby === next) return airportsPayload();
         if (!next && m.active.cameraId && isDemoAirport({ airportIcao: (workingCamera(m.active.cameraId) || {}).airportIcao })) release(null, 'airportUnloaded');
         demoAirport.nearby = next; m.working.draftRevision++;
+        // Like the module: the first time at an airport, its new cameras are saved with the same IDs.
+        const host = m.working.settings.host;
+        if (next && demoAirport.transient && host.airportAutoGenerate !== false && host.airportAutoSave !== false) {
+          demoAirport.transient = false; demoAirport.saved = clone(demoAirport.profile);
+          event('CommitCompleted', { requestId: 'auto-airport-' + demoAirport.icao, kind: 'airport', status: 'Committed', message: null, report: { icao: demoAirport.icao, temporary: true, automatic: true } });
+        }
         if (!workingCamera(m.selection.cameraId)) m.selection = { profileId: m.working.profile.profileId, cameraId: m.working.profile.defaultCameraId };
         broadcastSnapshot();
         return airportsPayload();
