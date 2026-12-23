@@ -1082,7 +1082,7 @@ int main(int argc, char** argv) {
     check(savedHost["wheelZoomPercent"] == 25 && savedHost["wheelZoomSmoothingMs"] == 0,
           "wheel zoom settings survive a plugin restart");
     check(reloaded.find("XP Captain") != std::string::npos, "after a restart the saved profile is loaded with the renamed camera");
-    // Airports from apt.dat: indexed in the background, then the nearby list and a temporary airport set, as the
+    // Airports from apt.dat: indexed in the background, then the nearby list and the airport's first camera set, saved by itself, as the
     // module does for MSFS scenery.
     {
         json state = json::object();
@@ -1091,16 +1091,16 @@ int main(int argc, char** argv) {
             std::this_thread::sleep_for(std::chrono::milliseconds(2));
             for (const auto& m : again.drain())
                 if (m.value("name", "") == "AirportsChanged") state = m["payload"];
-            if (state.is_object() && state.value("loaded", "") == "LSZX") break;
+            if (state.is_object() && state.value("loaded", "") == "LSZX" && !state.value("transient", true)) break;
         }
         std::vector<std::string> codes;
         for (const auto& a : state.value("facilities", json::array())) codes.push_back(a.value("icao", ""));
         auto has = [&](const char* c) { return std::find(codes.begin(), codes.end(), c) != codes.end(); };
         check(has("LSZX") && has("LSZW") && !has("LSZY") && !has("LSZV") && !has("LSZG"),
               "nearby airports: LSZX and LSZW, not a disabled pack, a heliport or a far airport: " + json(codes).dump());
-        check(state.value("loaded", "") == "LSZX" && state.value("transient", false) &&
+        check(state.value("loaded", "") == "LSZX" && !state.value("transient", true) &&
                   state.value("loadedName", "") == "Test Field Custom",
-              "the aircraft's airport gets a temporary set from the Custom Scenery LSZX (it wins over Global Airports)");
+              "the aircraft's airport gets its cameras from the Custom Scenery LSZX (it wins over Global Airports), saved without asking");
 
         const std::string preview = again.send("PreviewAirports", {{"codes", {"LSZX", "NOPE"}},
             {"options", {{"runways", true}, {"spotting", true}, {"parking", true}, {"taxi", true}, {"tower", true}}}});

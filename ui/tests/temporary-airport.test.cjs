@@ -1,6 +1,6 @@
 const {chromium}=require(process.env.FSCS_PLAYWRIGHT||'playwright');
 const assert=require('node:assert/strict'),path=require('node:path');
-// Temporary airport sets: the module generates views for a nearby airport without saved cameras. The library
+// Created airport sets: saved by themselves on the first visit, or temporary with that switch off. The library
 // marks them "Temporary - Save to keep"; Save stores them as a normal airport set with the same camera IDs.
 (async()=>{
  const browser=await chromium.launch({executablePath:'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',headless:true});
@@ -10,6 +10,19 @@ const assert=require('node:assert/strict'),path=require('node:path');
   await page.goto(url('main'));
   await page.waitForFunction(()=>window.FSCApp&&FSCApp.state.snapshot);
   assert.equal(await page.locator('.mc-airport-tree').count(),0,'Away from the airport there is no airport set');
+  // Default: the first visit saves the new cameras without asking.
+  const first=await browser.newPage({viewport:{width:1300,height:1000}});first.on('pageerror',e=>errors.push(e.message));
+  await first.goto(url('main'));await first.waitForFunction(()=>window.FSCApp&&FSCApp.state.snapshot);
+  await first.evaluate(()=>FSCDemo.arriveAtAirport(true));await first.locator('.mc-airport-tree').waitFor();
+  assert.equal(await first.evaluate(()=>FSCApp.state.airports.transient),false);
+  assert.equal(await first.locator('.mc-airport-temporary').count(),0,'Nothing left to save');
+  await first.waitForFunction(()=>document.body.innerText.includes('KDEM airport cameras created and saved.')||[...document.querySelectorAll('[role=status],[aria-live]')].some(e=>e.textContent.includes('KDEM airport cameras created and saved.')));
+  await first.close();
+  // The rest covers temporary sets: saving automatically is off.
+  await page.locator('#mc-nav-settings').click();await page.locator('#mc-settings-link-airport').click();
+  const autoSave=page.locator('#mc-setting-airport-auto-save');assert.equal(await autoSave.isChecked(),true);await autoSave.click();
+  assert.equal(await page.evaluate(()=>FSCApp.state.working.settings.host.airportAutoSave),false);
+  await page.locator('#mc-nav-cameras').click();
   const aircraftCameras=await page.evaluate(()=>FSCApp.state.working.profile.cameras.length);
   // Arrive at the demo airport: its temporary set loads under Airport like a saved one.
   await page.evaluate(()=>{window.sent=[];const send=FSCApp.bridge.request.bind(FSCApp.bridge);FSCApp.bridge.request=(a,p)=>{sent.push(a);return send(a,p);};FSCDemo.arriveAtAirport(true);});
@@ -23,7 +36,7 @@ const assert=require('node:assert/strict'),path=require('node:path');
   const before=await page.evaluate(()=>FSCApp.state.working.profile.cameras.filter(c=>c.airportIcao==='KDEM').map(c=>c.id));
   assert.equal(before.length,6);
   assert.equal(await page.evaluate(()=>FSCApp.state.working.profile.cameras.length),aircraftCameras+6);
-  assert.equal(await page.locator('#mc-save-state').getAttribute('data-dirty'),'false','A temporary set is not an unsaved edit');
+  assert.equal(await page.evaluate(()=>Boolean((FSCApp.state.working.dirty||{}).airport)),false,'A temporary set is not an unsaved edit');
   // The profiles page summarises the same state.
   await page.locator('#mc-nav-profiles').click();
   assert.match(await page.locator('#mc-airports-summary').innerText(),/Temporary airport cameras: KDEM[\s\S]*Temporary - Save to keep/);

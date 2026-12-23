@@ -110,6 +110,8 @@ struct HostSettings {
     std::map<std::string,double> airportCategoryHeights{{"runways",3},{"gates",3},{"apron",3},{"taxi",3},{"tower",35}};
     // Temporary airport sets: generate tower/runway/spotting views in memory near airports without saved cameras.
     bool airportAutoGenerate = true;
+    // Save a generated set the first time the aircraft is at that airport (off: it stays temporary).
+    bool airportAutoSave = true;
     bool mouseInvertY = false;
     double moveSpeedMetersPerSec = 0.5;
     double movementPrecisionScale = 1.0;

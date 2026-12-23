@@ -2,6 +2,7 @@
 #include "fscs/profiles/json_util.hpp"
 #include <algorithm>
 #include <limits>
+#include <utility>
 namespace fscs::host {
 using protocol::AckStatus;
 namespace { json noRevision(json p){if(p.is_object())p.erase("revision");return p;} }
@@ -56,7 +57,7 @@ bool ModuleApp::validateCombined(json& doc,std::string& error) const {
  return true;
 }
 json ModuleApp::airportState() const {return {{"scope","global"},{"autoSwitch",airportAuto_},{"loaded",loadedAirport_},{"pinned",pinnedAirport_},{"nearby",nearbyAirports_},{"facilities",nearbyFacilities_},{"radiusNm",js::num(js::object(working_.settings,"host"),"airportRadiusNm",25)},{"positionKnown",position_.valid()},{"worldStatus","Preview — world coordinates need in-sim qualification"},
- {"transient",transientAirports_.count(loadedAirport_)>0},{"autoGenerate",airportAutoGenerate()},{"loadedName",[this]{auto it=airportDrafts_.find(loadedAirport_);return it==airportDrafts_.end()?std::string():js::str(js::object(it->second,"airport"),"name");}()}};}
+ {"transient",transientAirports_.count(loadedAirport_)>0},{"autoGenerate",airportAutoGenerate()},{"autoSave",airportAutoSave()},{"loadedName",[this]{auto it=airportDrafts_.find(loadedAirport_);return it==airportDrafts_.end()?std::string():js::str(js::object(it->second,"airport"),"name");}()}};}
 bool ModuleApp::setAirportAuto(bool enabled,double now) {
  if(airportAuto_==enabled)return true;
  std::string nearest;
@@ -109,6 +110,8 @@ void ModuleApp::refreshAirports(double now) {
  bool changed=chosen!=loadedAirport_;nearbyAirports_=list;
  if(changed){loadedAirport_=chosen;recomputeDirty();publishWorking(now,false);if(!coord_.profile()||!coord_.profile()->camera(selection_))selectCamera(selectionFallback());working_.draftRevision++;broadcastSnapshot();}
  else emitState("AirportsChanged",airportState());
+ // Last: a finished save refreshes the airports again.
+ if(!autoSaveDue_.empty())autoSaveAirport(std::exchange(autoSaveDue_,{}),now);
 }
 bool ModuleApp::airportEvent(const BackendEvent& ev,double now){
  if(auto e=std::get_if<backend_event::AirportIdentity>(&ev)){
@@ -125,7 +128,7 @@ bool ModuleApp::airportEvent(const BackendEvent& ev,double now){
    // Repeated (automatic) discovery keeps an entry whose scenery ICAO was already resolved.
    for(auto& old:nearbyFacilities_)if(js::str(old,"icao")==js::str(a,"icao")||(js::str(old,"facilityIdent")==js::str(a,"icao")&&js::str(old,"region")==js::str(a,"region"))){if(!old.contains("facilityIdent"))old=a;found=true;}
    if(!found&&nearbyFacilities_.size()<1000)nearbyFacilities_.push_back(a);}
-  if(e->complete){std::sort(nearbyFacilities_.begin(),nearbyFacilities_.end(),[this](const json&a,const json&b){return profiles::airport::distanceNm(position_,profiles::airport::geo(a))<profiles::airport::distanceNm(position_,profiles::airport::geo(b));});
+  if(e->complete){facilitiesAt_=now;std::sort(nearbyFacilities_.begin(),nearbyFacilities_.end(),[this](const json&a,const json&b){return profiles::airport::distanceNm(position_,profiles::airport::geo(a))<profiles::airport::distanceNm(position_,profiles::airport::geo(b));});
    json unresolved=json::array();for(const auto& a:nearbyFacilities_)if(!a.contains("facilityIdent"))unresolved.push_back(a);
    services_.resolveAirportIdentities(unresolved);emitNow("AirportsChanged",airportState());}return true;}
  if(auto e=std::get_if<backend_event::AirportFacility>(&ev)){
@@ -185,21 +188,45 @@ bool ModuleApp::handleAirport(const protocol::Command& c,double now){
  if(a=="SaveTemporaryAirport")return saveTemporaryAirport(c,now);
  return false;
 }
-// ---- Temporary airport sets -------------------------------------------------------------------------------
+// ---- Generated airport sets -------------------------------------------------------------------------------
 // Near an airport without saved cameras, its views are generated in memory from scenery facility data (the
-// manual generator with automatic options), loaded under Airport like a saved set, and never written to
-// storage until the user saves them. A saved set always wins, and only when no saved set is in range.
+// manual generator with automatic options) and loaded under Airport like a saved set. The first time the
+// aircraft is at that airport they are saved as its normal set (airportAutoSave); until then, or with that
+// setting off, they are temporary. A saved set for the same airport always wins. A saved set for another airport
+// in range only suppresses generation while the aircraft is not at an airport that lacks one.
 bool ModuleApp::airportAutoGenerate() const {return js::boolean(js::object(working_.settings,"host"),"airportAutoGenerate",true);}
+bool ModuleApp::airportAutoSave() const {return js::boolean(js::object(working_.settings,"host"),"airportAutoSave",true);}
+bool ModuleApp::hasSavedAirport(const std::string& code,const profiles::airport::Geo& at) const {
+ // The same field can be listed under a local ident and its ICAO code, so the place counts too.
+ for(const auto& [id,rec]:repo_.committed().profiles)if(js::str(rec.current,"scope")=="airport"){
+  const auto& meta=js::object(rec.current,"airport");
+  if(js::str(meta,"icao")==code)return true;
+  const auto origin=profiles::airport::geo(js::get(meta,"origin"));
+  if(origin.valid()&&at.valid()&&profiles::airport::distanceNm(origin,at)<0.1)return true;
+ }
+ return false;
+}
+void ModuleApp::autoSaveAirport(const std::string& code,double now) {
+ if(!airportAutoSave()||!transientAirports_.count(code)||autoSavedAirports_.count(code))return;
+ auto doc=airportDrafts_[code];
+ autoSavedAirports_.insert(code);
+ if(const auto validation=profiles::validateProfile(doc);!validation.ok()){diag("airport "+code+" not saved: "+validation.summary());return;}
+ // The normal airport save, as Save on a temporary set. The boot id keeps the request unique across sessions.
+ const std::string request="auto-airport-"+bootId_+"-"+code;
+ profiles::CommitRequest req;req.upsertProfiles.push_back(doc);req.requestId=request;
+ diag("airport "+code+": saving its first camera set");
+ commit(std::move(req),{request,"airport",working_.draftRevision,{{"icao",code},{"temporary",true},{"automatic",true}},{}},now);
+}
 json ModuleApp::transientAirportList(json saved,double now) {
  for(auto it=autoAirportJobs_.begin();it!=autoAirportJobs_.end();){
   if(now>it->second.deadline){autoAirportRetry_[it->second.icao]=now+60;it=autoAirportJobs_.erase(it);}else ++it;
  }
  for(auto it=transientAirports_.begin();it!=transientAirports_.end();)it=airportDrafts_.count(*it)?std::next(it):transientAirports_.erase(it);
- if(!saved.empty()||!airportAutoGenerate()||!position_.valid())return saved;
+ if(!airportAutoGenerate()||!position_.valid())return saved;
  const double radius=js::num(js::object(working_.settings,"host"),"airportRadiusNm",25);
  // Ask scenery for nearby airports occasionally, never on every check.
  if(now-lastAutoDiscovery_>=30&&(nearbyFacilities_.empty()||!autoDiscoveryAt_.valid()||profiles::airport::distanceNm(autoDiscoveryAt_,position_)>=3)){
-  lastAutoDiscovery_=now;if(services_.requestNearbyAirports())autoDiscoveryAt_=position_;
+  lastAutoDiscovery_=now;if(services_.requestNearbyAirports())autoDiscoveryAt_=position_;else lastAutoDiscovery_=now-25;  // not ready yet: ask again soon
  }
  json candidates=json::array();
  auto consider=[&](const std::string& code,const std::string& name,profiles::airport::Geo at){
@@ -210,6 +237,24 @@ json ModuleApp::transientAirportList(json saved,double now) {
   if(std::isfinite(d)&&d<=radius)candidates.push_back({{"icao",code},{"name",name},{"distanceNm",d}});
  };
  for(const auto& a:nearbyFacilities_)consider(js::str(a,"icao"),js::str(a,"icao"),profiles::airport::geo(a));
+ // The airport the aircraft is at, when it has no saved set: created even next to one that has.
+ std::string here;bool hereSettled=false;
+ {
+  const json* nearest=nullptr;double best=std::min(radius,profiles::airport::kAtAirportNm);
+  for(const auto& a:nearbyFacilities_){
+   const auto cached=airportFacilityCache_.find(js::str(a,"icao"));
+   if(!profiles::airport::validCode(js::str(a,"icao"))||(cached!=airportFacilityCache_.end()&&(cached->second.is_null()||js::array(cached->second,"runways").empty())))continue; // a helipad beside the airport is not it
+   const double d=profiles::airport::distanceNm(position_,profiles::airport::geo(a));
+   if(std::isfinite(d)&&d<=best){best=d;nearest=&a;}
+  }
+  bool pinnedSaved=false;for(const auto& s:saved)pinnedSaved=pinnedSaved||js::str(s,"icao")==pinnedAirport_;
+  if(nearest&&!pinnedSaved&&position_.altitude-js::num(*nearest,"altitude",0)<profiles::airport::kAtAirportHeightMeters
+     &&!hasSavedAirport(js::str(*nearest,"icao"),profiles::airport::geo(*nearest))){
+   here=js::str(*nearest,"icao");
+   // Store it under its final code: wait for scenery to answer a short ident with the ICAO code.
+   hereSettled=nearest->contains("facilityIdent")||now-facilitiesAt_>=10;
+  }
+ }
  // The loaded temporary set stays a candidate while a fresh scenery list is pending.
  const std::string current=transientAirports_.count(loadedAirport_)?loadedAirport_:std::string();
  if(!current.empty()){const auto& meta=js::object(airportDrafts_[current],"airport");consider(current,current,profiles::airport::geo(js::get(meta,"origin")));}
@@ -219,11 +264,15 @@ json ModuleApp::transientAirportList(json saved,double now) {
   const auto& doc=airportDrafts_[code];
   for(const auto& c:candidates)if(js::str(c,"icao")==code){
    auto entry=c;entry["name"]=js::str(js::object(doc,"airport"),"name",code);entry["profileId"]=js::str(doc,"profileId");entry["transient"]=true;
-   return json::array({entry});
+   auto out=saved;out.push_back(entry);
+   std::sort(out.begin(),out.end(),[](const json& a,const json& b){return js::num(a,"distanceNm",0)<js::num(b,"distanceNm",0);});
+   return out;
   }
   return saved;
  };
- const auto pick=profiles::airport::choose(candidates,current,pinnedAirport_);
+ if(hereSettled&&transientAirports_.count(here))autoSaveDue_=here;
+ const bool arriving=!here.empty()&&!airportDrafts_.count(here);
+ const auto pick=arriving?here:here.empty()&&!saved.empty()?current:profiles::airport::choose(candidates,current,pinnedAirport_);
  if(pick.empty())return saved;
  if(!airportDrafts_.count(pick)){
   const auto cached=airportFacilityCache_.find(pick);
@@ -233,6 +282,7 @@ json ModuleApp::transientAirportList(json saved,double now) {
   auto doc=profiles::airport::generate(cached->second,profiles::airport::automaticOptions(js::object(js::object(working_.settings,"host"),"airportCategoryHeights")),notes);
   if(!doc.is_object()){diag("temporary airport "+pick+": "+(notes.empty()?std::string("no usable scenery features"):notes.back()));cached->second=nullptr;return listed(current);}
   airportDrafts_[pick]=std::move(doc);transientAirports_.insert(pick);
+  if(arriving&&pinnedAirport_.empty())loadedAirport_.clear(); // show the airport the aircraft is at, not the neighbour loaded until now
   diag("temporary airport "+pick+": "+std::to_string(airportDrafts_[pick]["cameras"].size())+" generated views");
  }
  return listed(pick);
