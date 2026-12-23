@@ -601,7 +601,7 @@
     const origin = { lat: 40, lon: -90, altitude: 100 }, set = { categories: [], cameras: [] };
     const groups = [
       ['Runways', 'view-runway', 'runways', [['09 threshold', 'runway:09:threshold', { x: -1000, y: 3, z: -52, yaw: 90, pitch: -2 }], ['27 threshold', 'runway:27:threshold', { x: 1000, y: 3, z: 52, yaw: -90, pitch: -2 }]]],
-      ['Spotting', 'view-runway', 'runways', [['09 fence line', 'spot:09:fence', { x: -1150, y: 3, z: -80, yaw: 86, pitch: -0.2 }], ['09 approach, 1 NM', 'spot:09:final', { x: -2852, y: 7.06, z: 0, yaw: 90, pitch: -0.2 }, 7.06]]],
+      ['Spotting', 'view-spotting', 'runways', [['09 fence line', 'spot:09:fence', { x: -1150, y: 3, z: -80, yaw: 86, pitch: -0.2 }], ['09 approach, 1 NM', 'spot:09:final', { x: -2852, y: 7.06, z: 0, yaw: 90, pitch: -0.2 }, 7.06]]],
       ['Gates', 'view-gate', 'gates', [['Gate A1', 'parking:A1', { x: 100, y: 3, z: 212, yaw: 180, pitch: -10 }]]],
       ['Tower', 'view-tower', 'tower', [['Tower overview', 'tower', { x: 0, y: 35, z: 300, yaw: 180, pitch: -6 }]]],
     ];

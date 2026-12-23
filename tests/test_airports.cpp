@@ -95,7 +95,7 @@ TEST_CASE("airports: generated cameras and categories use feature icons") {
  std::vector<std::string> notes;auto p=ap::generate(airportFixture(),json::object(),notes);
  for(const auto& cat:p["categories"]){
    const std::string name=cat["name"].get<std::string>();
-   const std::string expected=name=="Runways"||name=="Spotting"?"view-runway":name=="Gates"?"view-gate":name=="Apron"?"view-apron":name=="Tower"?"view-tower":"view-taxiway";
+   const std::string expected=name=="Runways"?"view-runway":name=="Spotting"?"view-spotting":name=="Taxi signs"?"view-taxi-sign":name=="Gates"?"view-gate":name=="Apron"?"view-apron":name=="Tower"?"view-tower":"view-taxiway";
    CHECK_EQ(cat["icon"],json(expected));
    for(const auto& cam:p["cameras"])if(cam["categoryId"]==cat["id"])CHECK_EQ(cam["icon"],cat["icon"]);
  }
@@ -180,7 +180,7 @@ TEST_CASE("airports: spotting views sit at the fence line and under the approach
  std::vector<std::string> notes;auto p=ap::generate(airportFixture(),json::object(),notes);
  CHECK(validateProfile(p).ok());
  json spotting;for(const auto& cat:p["categories"])if(cat["name"]=="Spotting")spotting=cat;
- CHECK(spotting.is_object());CHECK_EQ(spotting["cameraIds"].size(),std::size_t{4});CHECK_EQ(spotting["icon"],json("view-runway"));
+ CHECK(spotting.is_object());CHECK_EQ(spotting["cameraIds"].size(),std::size_t{4});CHECK_EQ(spotting["icon"],json("view-spotting"));
  // Runway 09/27: center at the origin, heading east, 2000 m long. 09 lands east from x=-1000 east.
  const double finalHeight=a::kApproachDistanceMeters*std::tan(a::kGlidepathDeg*fscs::core::kDegToRad)-a::kApproachBelowGlidepathMeters;
  CHECK_NEAR(finalHeight,7.06,0.01);
